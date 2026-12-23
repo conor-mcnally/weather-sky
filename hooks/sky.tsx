@@ -26,6 +26,10 @@ type Sim = {
   rows: number
   drops: Drop[]
   tick: number
+  /** The tick a storm next glimmers at. */
+  nextFlashTick: number
+  /** This tick, a storm's drops are drawn brighter. */
+  isFlashing: boolean
 }
 
 type State = { sim: Sim; frame: number }
@@ -40,6 +44,12 @@ const SNOW_GLYPHS = { near: '·', far: '.', big: '*' } as const
 const RAIN_GLYPHS = { near: '│', far: '╵', big: '│' } as const
 const SLANT_GLYPHS = { near: '╲', far: '╲', big: '╲' } as const
 const FOG_GLYPHS = { near: '~', far: '-', big: '~' } as const
+
+/** A storm's glimmer: lighter than the rain, still muted. */
+const FLASH_COLOR = '#9fb4c8'
+
+/** Ticks until a storm next glimmers: 20 to 40 seconds. */
+const ticksToFlash = () => Math.round((20000 + Math.random() * 20000) / TICK_MS)
 
 const COLORS = { snow: '#8d97a6', rain: '#5a7590', sleet: '#5a7590', fog: '#7d848c', storm: '#5a7590' } as const
 
@@ -82,7 +92,11 @@ const newDrop = (sim: Sim, isAnywhere: boolean, index: number): Drop => {
 }
 
 const seed = (sim: Sim) => {
-  const spacing = SPACING[sim.props.kind] / (sim.props.isHeavy ? 2 : 1)
+  // A storm always pours like heavy rain.
+  const isHeavy = sim.props.isHeavy || sim.props.kind === 'storm'
+  const spacing = SPACING[sim.props.kind] / (isHeavy ? 2 : 1)
+  sim.nextFlashTick = sim.tick + ticksToFlash()
+  sim.isFlashing = false
   const count = Math.min(400, Math.max(3, Math.round((sim.columns * sim.rows) / spacing)))
   sim.drops = []
   for (let i = 0; i < count; i++) {
@@ -92,6 +106,11 @@ const seed = (sim: Sim) => {
 
 const step = (sim: Sim) => {
   sim.tick += 1
+  // One tick of brighter drops now and then; never the whole window.
+  sim.isFlashing = sim.props.kind === 'storm' && sim.tick >= sim.nextFlashTick
+  if (sim.isFlashing) {
+    sim.nextFlashTick = sim.tick + ticksToFlash()
+  }
   for (let i = 0; i < sim.drops.length; i++) {
     const drop = sim.drops[i]
     if (drop === undefined) {
@@ -139,7 +158,7 @@ const Fall: ClientModule<FallProps, State> = (props, surface: ClientSurface<Stat
   const rows = surface.rows
 
   if (surface.state === undefined) {
-    const sim: Sim = { props, columns, rows, drops: [], tick: 0 }
+    const sim: Sim = { props, columns, rows, drops: [], tick: 0, nextFlashTick: 0, isFlashing: false }
     seed(sim)
     surface.every(TICK_MS, () => {
       const current = surface.state
@@ -170,7 +189,7 @@ const Fall: ClientModule<FallProps, State> = (props, surface: ClientSurface<Stat
   }
 
   return (
-    <Text color={COLORS[props.kind]} dimColor wrap="clip">
+    <Text color={sim.isFlashing ? FLASH_COLOR : COLORS[props.kind]} dimColor={!sim.isFlashing} wrap="clip">
       {draw(sim)}
     </Text>
   )

@@ -245,3 +245,48 @@ for (const word of ['fog', 'sleet']) {
     await ui.unmount()
   })
 }
+
+/** Steps the sky's clock one tick at a time for `ms`, and gives the times (ms) at which it drew undimmed. */
+const glimmers = async (ui: { advance: (ms: number) => Promise<void>; find: (q: { type: string; in: string }) => Promise<{ props: Record<string, unknown> } | undefined> }, key: string, ms: number) => {
+  const times: number[] = []
+  for (let t = 140; t <= ms; t += 140) {
+    await ui.advance(140)
+    if ((await ui.find({ type: 'Text', in: key }))?.props.dimColor === false) {
+      times.push(t)
+    }
+  }
+
+  return times
+}
+
+test('a storm glimmers now and then, and only briefly', { options: { location: 'Galway' }, timeoutMs: 20000 }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'storm', 0, 'underlay')
+  const times = await glimmers(ui, key, 45000)
+  expect(times.length).toBeGreaterThanOrEqual(1)
+  let last = 0
+  for (const t of times) {
+    expect(t - last).toBeGreaterThanOrEqual(20000)
+    last = t
+  }
+  await ui.unmount()
+})
+
+test('rain never glimmers', { options: { location: 'Galway' }, timeoutMs: 20000 }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'rain', 0, 'underlay')
+  expect(await glimmers(ui, key, 45000)).toEqual([])
+  await ui.unmount()
+})
+
+test('a storm pours like heavy rain', { options: { location: 'Galway' } }, async ($, on) => {
+  const storm = await forced($, on, 'storm', 0, 'underlay')
+  await storm.ui.advance(2000)
+  const stormCells = cells((await storm.ui.find({ type: 'Text', in: storm.key }))?.text ?? '')
+  await storm.ui.unmount()
+  await $.command.run({ command: 'sky', args: 'rain' })
+  const rain = await $.ui.mount(UNDERLAY)
+  await rain.resize({ columns: 120, rows: 40 })
+  await rain.advance(2000)
+  const rainCells = cells((await rain.find({ type: 'Text', in: 'sky' }))?.text ?? '')
+  expect(stormCells).toBeGreaterThan(rainCells * 1.3)
+  await rain.unmount()
+})
