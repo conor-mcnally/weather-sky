@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Amount, FallProps, Sky, SkyChoice, SkyKind, WindLevel } from '../types'
 
-// Looks up the weather where the person is, every half hour, and draws faint
+// Looks up the weather where the person is, every 10 minutes, and draws faint
 // snow, rain, sleet, fog or a storm behind the terminal while it's out there,
 // leaning with the wind.
 // Weather by Open-Meteo (open-meteo.com): free, no account or key. With no town
@@ -19,7 +19,12 @@ const windPick = atom({ plugin: 'weather-sky', key: 'wind' } as const, null)
 /** Why the last look-up failed, or null when it worked. */
 const problem = atom({ plugin: 'weather-sky', key: 'problem' } as const, null)
 
-const REFRESH_MS = 30 * 60 * 1000
+// Open-Meteo refreshes current weather every 15 minutes: checking every 10 keeps
+// the sky within a quarter hour or so of the window, rain stopping included.
+const REFRESH_MS = 10 * 60 * 1000
+// Where the person is changes rarely: found again hourly, which keeps ipinfo.io
+// well inside its free allowance.
+const PLACE_MS = 60 * 60 * 1000
 const CHOICES: readonly SkyChoice[] = ['auto', 'snow', 'drizzle', 'rain', 'downpour', 'sleet', 'fog', 'storm', 'gust', 'off']
 const WORD_LIST = 'snow, drizzle, rain, downpour, sleet, fog, storm, windy, gale, off, auto or refresh'
 /** On their own, these show gusts: /sky windy, /sky gale. */
@@ -122,17 +127,33 @@ const findPlace = async ($: EngineInterface, location: string): Promise<Place | 
   return { latitude: found.latitude, longitude: found.longitude, name: String(found.name ?? location), isFromConnection: false }
 }
 
+/** The place last found, for the Location setting it was found for, and when. */
+type KeptPlace = { value: { location: string; place: Place; at: number } | null }
+
+/** The place for the setting: the one kept, while under an hour old, or found afresh. */
+const placeFor = async ($: EngineInterface, location: string, kept: KeptPlace): Promise<Place | null> => {
+  const now = await $.clock.now()
+  const last = kept.value
+  if (last !== null && last.location === location && now - last.at < PLACE_MS) {
+    return last.place
+  }
+  const place = await findPlace($, location)
+  kept.value = place === null ? null : { location, place, at: now }
+
+  return place
+}
+
 /** Looks the weather up; resolves the reason when it can't, and keeps it for /sky. */
-const lookUp = async ($: EngineInterface, location: string): Promise<string | undefined> => {
-  const failed = await tryLookUp($, location)
+const lookUp = async ($: EngineInterface, location: string, kept: KeptPlace): Promise<string | undefined> => {
+  const failed = await tryLookUp($, location, kept)
   await update($, problem, () => failed ?? null)
 
   return failed
 }
 
-const tryLookUp = async ($: EngineInterface, location: string): Promise<string | undefined> => {
+const tryLookUp = async ($: EngineInterface, location: string, kept: KeptPlace): Promise<string | undefined> => {
   try {
-    const place = await findPlace($, location)
+    const place = await placeFor($, location, kept)
     if (place === null) {
       return isAuto(location) ? "couldn't work out where you are from your connection" : `couldn't find "${location}"`
     }
@@ -217,6 +238,7 @@ const describe = (picked: SkyChoice, weather: Sky | null, now: number, failed: s
 
 export const register: Register = (on, options) => {
   const location = typeof options.location === 'string' ? options.location : 'auto'
+  const kept: KeptPlace = { value: null }
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -241,8 +263,8 @@ export const register: Register = (on, options) => {
       await update($, sky, () => kept)
     }
 
-    void lookUp($, location)
-    $.clock.every(REFRESH_MS, () => void lookUp($, location))
+    void lookUp($, location, kept)
+    $.clock.every(REFRESH_MS, () => void lookUp($, location, kept))
 
     return next(e)
   })
@@ -258,7 +280,7 @@ export const register: Register = (on, options) => {
     const windWord = gustWind === undefined ? typedWind : typed
 
     if (word === 'refresh') {
-      const failed = await lookUp($, location)
+      const failed = await lookUp($, location, kept)
       const now = await $.clock.now()
       const head = failed ? `Couldn't refresh: ${failed}.\n` : ''
 
@@ -283,7 +305,7 @@ export const register: Register = (on, options) => {
 
     // No weather yet: look it up now, so the answer says what went wrong.
     if ((await read($, sky)) === null) {
-      await lookUp($, location)
+      await lookUp($, location, kept)
     }
 
     const help = isAuto(location)

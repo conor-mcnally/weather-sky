@@ -35,7 +35,7 @@ claude plugin install weather-sky --marketplace conor-mcnally/weather-sky
 | `/sky auto` | Follows the weather again (the default) |
 | `/sky refresh` | Checks the weather now |
 
-Your choice is remembered across sessions. The weather is checked when a session starts and every 30 minutes after that.
+Your choice is remembered across sessions. The weather is checked when a session starts and every 10 minutes after that, so when the rain stops the sky clears within a quarter of an hour or so (Open-Meteo itself updates every 15 minutes). Where you are is looked up again once an hour.
 
 ## Location
 

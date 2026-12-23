@@ -588,3 +588,52 @@ for (const where of ['underlay', 'strip'] as const) test(`two gusts never share 
   }
   await ui.unmount()
 })
+
+/** Answers Open-Meteo with whatever `now.code` holds when asked, so a test can change the weather. */
+const changingWeather = (now: { code: number }) => (_: unknown, e: { url: string }) => weatherAt(now.code)(_, e)
+
+test('when the rain stops, the sky clears within 10 minutes', { options: { location: 'Galway' } }, async ($, on) => {
+  const now = { code: 63 }
+  on('http.fetch', changingWeather(now) as never)
+  on('ui.render', ($, e) => {
+    const { Box } = $.ui.resolve(e)
+
+    return <Box key="engine" />
+  })
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount(UNDERLAY)
+  expect(await ui.find({ key: 'sky' })).toBeDefined()
+
+  now.code = 1
+  await clock.advance(10 * 60 * 1000)
+  expect(await ui.find({ key: 'sky' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the weather is checked every 10 minutes, where you are only hourly', async ($, on) => {
+  const asked = { ipinfo: 0, weather: 0 }
+  on('http.fetch', ((_: unknown, e: { url: string }) => {
+    const isIpinfo = e.url.includes('ipinfo')
+    asked[isIpinfo ? 'ipinfo' : 'weather'] += 1
+
+    return {
+      value: {
+        ok: true,
+        status: 200,
+        headers: {},
+        text: isIpinfo
+          ? JSON.stringify({ city: 'Galway', country: 'IE', loc: '53.27,-9.05' })
+          : JSON.stringify({ current: { weather_code: 63 } }),
+      },
+    }
+  }) as never)
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  await clock.advance(2 * 60 * 60 * 1000)
+  // At the start and every 10 minutes for two hours: 13 checks; where you are at the start and each hour.
+  expect(asked.weather).toBe(13)
+  expect(asked.ipinfo).toBe(3)
+})
