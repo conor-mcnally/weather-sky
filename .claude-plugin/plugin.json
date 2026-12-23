@@ -1,6 +1,6 @@
 {
   "name": "weather-sky",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Faint snow, rain, sleet, fog, storms or wind gusts drifting behind the terminal, following the weather where you are",
   "license": "MIT",
   "types": "./types/index.d.ts",
