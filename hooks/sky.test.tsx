@@ -290,3 +290,17 @@ test('a storm pours like heavy rain', { options: { location: 'Galway' } }, async
   expect(stormCells).toBeGreaterThan(rainCells * 1.3)
   await rain.unmount()
 })
+
+test('a glimmer goes out when the window loses focus mid-flash', { options: { location: 'Galway' }, timeoutMs: 20000 }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'storm', 0, 'underlay')
+  let isLit = false
+  for (let t = 0; t < 45000 && !isLit; t += 140) {
+    await ui.advance(140)
+    isLit = (await ui.find({ type: 'Text', in: key }))?.props.dimColor === false
+  }
+  expect(isLit).toBe(true)
+  await ui.setWindowFocused(false)
+  await ui.advance(5000)
+  expect((await ui.find({ type: 'Text', in: key }))?.props.dimColor).not.toBe(false)
+  await ui.unmount()
+})

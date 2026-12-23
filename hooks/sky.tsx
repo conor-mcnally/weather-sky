@@ -187,9 +187,11 @@ const Fall: ClientModule<FallProps, State> = (props, surface: ClientSurface<Stat
   if (columns <= 0 || rows <= 0) {
     return <Box />
   }
+  // A glimmer caught as the window loses focus, or as motion is reduced, goes out.
+  const isLit = sim.isFlashing && surface.isWindowFocused && !surface.isMotionReduced
 
   return (
-    <Text color={sim.isFlashing ? FLASH_COLOR : COLORS[props.kind]} dimColor={!sim.isFlashing} wrap="clip">
+    <Text color={isLit ? FLASH_COLOR : COLORS[props.kind]} dimColor={!isLit} wrap="clip">
       {draw(sim)}
     </Text>
   )
