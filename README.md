@@ -1,6 +1,6 @@
 # weather-sky
 
-A Claude Code mod that makes your terminal feel a little more like home: when it's snowing, raining, sleeting, foggy or stormy where you are, a faint version of it drifts behind the conversation. Drizzle is a few fine specks; heavy rain streams down in long streaks and splashes along the bottom. Rain and snow lean with the wind, fog drifts slowly sideways, and a storm glimmers now and then. On a dry but windy day, little cartoon gusts (`~~~~~~~@`) blow across instead. On a calm or breezy dry day it shows nothing at all.
+A Claude Code mod that makes your terminal feel a little more like home: when it's snowing, raining, sleeting, foggy or stormy where you are, a faint version of it drifts behind the conversation. Drizzle is a few fine specks; heavy rain falls in steady, thin streaks with the odd splash along the bottom, cosy rather than busy. Rain and snow lean with the wind, fog drifts slowly sideways, and a storm glimmers now and then. On a dry but windy day, little cartoon gusts (`~~~~~~~@`) blow across instead. On a calm or breezy dry day it shows nothing at all.
 
 - In Claude Code's fullscreen layout, the weather shows in the empty space behind the conversation and never covers any text.
 - Outside the fullscreen layout, it shows in a thin strip, two rows tall, above the prompt.

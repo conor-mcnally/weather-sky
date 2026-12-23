@@ -518,14 +518,30 @@ test('drizzle is fine, slight and sparse', { options: { location: 'Galway' } }, 
   expect(await meanCells($, 'drizzle')).toBeLessThan((await meanCells($, 'rain')) * 0.75)
 })
 
-test('a downpour streams down in long, dense streaks', { options: { location: 'Galway' } }, async ($, on) => {
-  const text = await drawnAfter($, on, 'downpour')
-  expect(text).toMatch(/┃/)
-  expect(await meanCells($, 'downpour')).toBeGreaterThan((await meanCells($, 'rain')) * 2)
-})
+/** How many drops are drawn two rows long: a `│` with another right above it. */
+const streaks = (text: string) => {
+  const lines = text.split('\n').map(line => [...line])
+  let found = 0
+  for (let r = 1; r < lines.length; r++) {
+    lines[r]?.forEach((c, col) => {
+      if (c === '│' && lines[r - 1]?.[col] === '│') {
+        found += 1
+      }
+    })
+  }
 
-test('everyday rain has no heavy streaks', { options: { location: 'Galway' } }, async ($, on) => {
-  expect(await drawnAfter($, on, 'rain')).not.toMatch(/┃/)
+  return found
+}
+
+test('a downpour streams down in long, thin streaks, cosy rather than busy', { options: { location: 'Galway' } }, async ($, on) => {
+  const text = await drawnAfter($, on, 'downpour')
+  expect(streaks(text)).toBeGreaterThan(2)
+  expect(text).not.toMatch(/┃/)
+  const rain = await meanCells($, 'rain')
+  const downpour = await meanCells($, 'downpour')
+  expect(downpour).toBeGreaterThan(rain * 1.3)
+  // Streaks draw nearer drops twice, so cells run ahead of drops; the old, busy downpour drew about 4 times rain's.
+  expect(downpour).toBeLessThan(rain * 3)
 })
 
 test('a downpour splashes on the bottom row, and only there', { options: { location: 'Galway' }, timeoutMs: 20000 }, async ($, on) => {
@@ -540,6 +556,8 @@ test('a downpour splashes on the bottom row, and only there', { options: { locat
     }
   }
   expect(splashes).toBeGreaterThan(0)
+  // The odd splash, not a constant flicker: on average well under one a tick.
+  expect(splashes / (3000 / 140)).toBeLessThan(1.5)
   await ui.unmount()
 })
 
@@ -559,3 +577,14 @@ for (const word of ['drizzle', 'downpour']) {
     await ui.unmount()
   })
 }
+
+for (const where of ['underlay', 'strip'] as const) test(`two gusts never share a row (${where})`, { options: { location: 'Galway' }, timeoutMs: 20000 }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'gale', 0, where)
+  for (let t = 0; t < 10000; t += 140) {
+    await ui.advance(140)
+    for (const line of ((await ui.find({ type: 'Text', in: key }))?.text ?? '').split('\n')) {
+      expect((line.match(/~+@?/g) ?? []).length).toBeLessThanOrEqual(1)
+    }
+  }
+  await ui.unmount()
+})

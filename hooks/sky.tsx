@@ -47,7 +47,6 @@ const SPACING = { snow: 170, rain: 210, sleet: 190, fog: 260, storm: 210, gust: 
 const SNOW_GLYPHS = { near: '·', far: '.', big: '*' } as const
 const RAIN_GLYPHS = { near: '│', far: '╵', big: '│' } as const
 const DRIZZLE_GLYPHS = { near: ',', far: "'", big: ',' } as const
-const HEAVY_GLYPHS = { near: '┃', far: '│', big: '┃' } as const
 const SLANT_GLYPHS = { near: '╲', far: '╲', big: '╲' } as const
 const FOG_GLYPHS = { near: '~', far: '-', big: '~' } as const
 
@@ -65,7 +64,11 @@ const DRIFT = [0, 0.15, 0.4, 0.8] as const
 const FOG_DRIFT = 0.1
 
 // Cells per rain drop, by how hard it's raining.
-const RAIN_SPACING: Record<Amount, number> = { drizzle: 420, light: 300, moderate: 210, heavy: 70 }
+// Heavy rain is kept cosy: thicker than rain, never a wall of it.
+const RAIN_SPACING: Record<Amount, number> = { drizzle: 420, light: 300, moderate: 210, heavy: 120 }
+
+/** Only some heavy drops splash as they land, so it's the odd splash, not a flicker. */
+const SPLASH_CHANCE = 1 / 3
 
 /** Splashes land on the bottom row, a `⁔` then a `˙`. */
 const SPLASH_GLYPHS = ['˙', '⁔'] as const
@@ -79,16 +82,18 @@ const isGust = (sim: Sim) => sim.props.kind === 'gust'
 /**
  * A cartoon gust, `~~~~~~~~@`, blowing left to right on one row: 8 to 14 cells
  * when windy, 15 to 20 at gale. Its x is the `@`'s column. A new one starts just
- * off the left edge.
+ * off the left edge, on a row no other gust is on, so two never run together.
  */
-const newGust = (sim: Sim, isAnywhere: boolean): Drop => {
+const newGust = (sim: Sim, isAnywhere: boolean, others: readonly Drop[]): Drop => {
+  const taken = new Set(others.map(other => other.y))
+  const free = Array.from({ length: sim.rows }, (_, row) => row).filter(row => !taken.has(row))
   const isGale = sim.props.wind >= 3
   const length = isGale ? 15 + Math.floor(Math.random() * 6) : 8 + Math.floor(Math.random() * 7)
 
   return {
     // Back on screen within a few ticks, so the sky never goes empty for long.
     x: isAnywhere ? Math.random() * sim.columns : -Math.random() * 12,
-    y: Math.floor(Math.random() * sim.rows),
+    y: free[Math.floor(Math.random() * free.length)] ?? Math.floor(Math.random() * sim.rows),
     speed: isGale ? 3 + Math.random() * 1.5 : 2 + Math.random(),
     sway: 0,
     phase: 0,
@@ -107,10 +112,10 @@ const driftOf = (sim: Sim, drop: Drop): number => {
   return drop.isSnowy ? wind / 2 : wind
 }
 
-/** Rows a tick: drizzle drifts down, a downpour streams. */
+/** Rows a tick: drizzle drifts down, a downpour falls steadily, a little faster than rain. */
 const rainSpeed = (amount: Amount, isNear: boolean): number =>
   amount === 'drizzle' ? (isNear ? 0.4 : 0.25) + Math.random() * 0.15
-  : amount === 'heavy' ? (isNear ? 1.4 : 0.9) + Math.random() * 0.5
+  : amount === 'heavy' ? (isNear ? 1.0 : 0.65) + Math.random() * 0.3
   : (isNear ? 0.9 : 0.55) + Math.random() * 0.35
 
 const newDrop = (sim: Sim, isAnywhere: boolean, index: number): Drop => {
@@ -145,8 +150,10 @@ const seed = (sim: Sim) => {
   sim.splashes = []
   if (isGust(sim)) {
     sim.drops = []
-    for (let i = 0; i < (sim.props.wind >= 3 ? 4 : 3); i++) {
-      sim.drops.push(newGust(sim, true))
+    // One gust a row at most: never more gusts than rows.
+    const count = Math.min(sim.props.wind >= 3 ? 4 : 3, sim.rows)
+    for (let i = 0; i < count; i++) {
+      sim.drops.push(newGust(sim, true, sim.drops))
     }
 
     return
@@ -176,7 +183,7 @@ const step = (sim: Sim) => {
       // Blown off the right edge, its tail too: a new one on another row.
       drop.x += drop.speed
       if (drop.x - drop.length + 1 >= sim.columns) {
-        sim.drops[i] = newGust(sim, false)
+        sim.drops[i] = newGust(sim, false, sim.drops.filter(other => other !== drop))
       }
       continue
     }
@@ -185,7 +192,7 @@ const step = (sim: Sim) => {
     drop.x = sim.columns > 0 ? (drop.x + driftOf(sim, drop)) % sim.columns : drop.x
     if (drop.y >= sim.rows) {
       // Heavy rain lands with a splash, on the bottom row only.
-      if (isSplashing && !drop.isSnowy && sim.columns > 0) {
+      if (isSplashing && !drop.isSnowy && sim.columns > 0 && Math.random() < SPLASH_CHANCE) {
         sim.splashes.push({ col: Math.floor(drop.x) % sim.columns, ticks: 2 })
       }
       sim.drops[i] = newDrop(sim, false, i)
@@ -198,7 +205,6 @@ const glyphsOf = (sim: Sim, drop: Drop) =>
   : drop.isSnowy ? SNOW_GLYPHS
   : rainAmount(sim) === 'drizzle' ? DRIZZLE_GLYPHS
   : sim.props.wind >= 2 ? SLANT_GLYPHS
-  : rainAmount(sim) === 'heavy' ? HEAVY_GLYPHS
   : RAIN_GLYPHS
 
 const draw = (sim: Sim): string => {
@@ -233,7 +239,7 @@ const draw = (sim: Sim): string => {
     const glyphs = glyphsOf(sim, drop)
     const glyph = isBig ? glyphs.big : drop.isNear ? glyphs.near : glyphs.far
     line[col] = glyph
-    // In a downpour the nearer drops stream two rows long, along the slant when windy.
+    // In a downpour the nearer drops stream two rows long, thin, along the slant when windy.
     if (rainAmount(sim) === 'heavy' && drop.isNear && !drop.isSnowy && row > 0) {
       const above = grid[row - 1]
       const aboveCol = glyphs === SLANT_GLYPHS ? col - 1 : col
