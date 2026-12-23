@@ -439,3 +439,13 @@ test('gusts stay in the two-row strip', { options: { location: 'Galway' } }, asy
   }
   await ui.unmount()
 })
+
+test('a real thunderstorm is called a storm, not a heavy storm', { options: { location: 'Galway' } }, async ($, on) => {
+  on('http.fetch', weatherAt(95) as never)
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const text = (await $.command.run({ command: 'sky', args: '' })).text
+  expect(text).toContain('Showing storm (')
+  expect(text).not.toContain('heavy storm')
+})

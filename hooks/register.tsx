@@ -176,7 +176,7 @@ const describe = (picked: SkyChoice, weather: Sky | null, now: number, failed: s
       ? 'No weather looked up yet.'
       : `${weather.place}${weather.isFromConnection ? ' (found from your internet connection)' : ''}: ${weather.words}${weather.wind ? `, ${WIND_WORDS[weather.wind]}` : ''}, checked ${Math.max(0, Math.round((now - weather.at) / 60000))} min ago.`
   const showing =
-    shown === null ? 'nothing' : `${shown.isHeavy ? 'heavy ' : ''}${shown.kind === 'gust' ? 'gusts' : shown.kind}${pickedWind === null ? '' : `, ${WIND_PICKS[pickedWind]}`}`
+    shown === null ? 'nothing' : `${shown.isHeavy && shown.kind !== 'storm' ? 'heavy ' : ''}${shown.kind === 'gust' ? 'gusts' : shown.kind}${pickedWind === null ? '' : `, ${WIND_PICKS[pickedWind]}`}`
   const pick = picked === 'auto' ? 'following the weather' : `set to ${picked} with /sky`
 
   const failedLine = failed === null ? '' : `\nThe last weather check failed: ${failed}.`
