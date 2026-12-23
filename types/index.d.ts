@@ -1,5 +1,8 @@
-/** What falls: the weather's own pick, or none. */
-export type SkyKind = 'snow' | 'rain'
+/** What the sky draws: falling snow, rain or sleet, drifting fog, or a storm. */
+export type SkyKind = 'snow' | 'rain' | 'sleet' | 'fog' | 'storm'
+
+/** How hard the wind blows: calm, breezy, windy or very windy. */
+export type WindLevel = 0 | 1 | 2 | 3
 
 /** The weather as last looked up. */
 export type Sky = {
@@ -11,6 +14,8 @@ export type Sky = {
   place: string
   /** Found from the internet connection rather than a town the person set. */
   isFromConnection?: boolean
+  /** How windy it is; absent on weather kept from before wind was read, which reads as calm. */
+  wind?: WindLevel
   /** A few words on the weather, such as "light snow". */
   words: string
   /** When it was looked up, in ms since the epoch. */
@@ -18,10 +23,10 @@ export type Sky = {
 }
 
 /** The person's pick from /sky: follow the weather, force one, or none. */
-export type SkyChoice = 'auto' | 'snow' | 'rain' | 'off'
+export type SkyChoice = 'auto' | 'snow' | 'rain' | 'sleet' | 'fog' | 'storm' | 'off'
 
-/** What the surface module is handed: what falls and how much. */
-export type FallProps = { kind: SkyKind; isHeavy: boolean }
+/** What the surface module is handed: what falls, how much, and how windy it is. */
+export type FallProps = { kind: SkyKind; isHeavy: boolean; wind: WindLevel }
 
 declare module 'claude-code' {
   interface PluginState {

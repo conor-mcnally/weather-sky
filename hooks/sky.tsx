@@ -32,18 +32,17 @@ const TICK_MS = 140
 
 // Cells per drop: higher is sparser. Kept sparse on purpose, so it stays in the
 // background.
-const SPACING = { snow: 170, rain: 210 } as const
+const SPACING = { snow: 170, rain: 210, sleet: 210, fog: 170, storm: 210 } as const
 
-const GLYPHS = {
-  snow: { near: '·', far: '.', big: '*' },
-  rain: { near: '│', far: '╵', big: '│' },
-} as const
+const SNOW_GLYPHS = { near: '·', far: '.', big: '*' } as const
+const RAIN_GLYPHS = { near: '│', far: '╵', big: '│' } as const
+const GLYPHS = { snow: SNOW_GLYPHS, rain: RAIN_GLYPHS, sleet: RAIN_GLYPHS, fog: SNOW_GLYPHS, storm: RAIN_GLYPHS } as const
 
-const COLORS = { snow: '#8d97a6', rain: '#5a7590' } as const
+const COLORS = { snow: '#8d97a6', rain: '#5a7590', sleet: '#5a7590', fog: '#8d97a6', storm: '#5a7590' } as const
 
 const newDrop = (sim: Sim, isAnywhere: boolean): Drop => {
   const isNear = Math.random() < 0.35
-  const isRain = sim.props.kind === 'rain'
+  const isRain = sim.props.kind === 'rain' || sim.props.kind === 'sleet' || sim.props.kind === 'storm'
   const speed = isRain
     ? (isNear ? 0.9 : 0.55) + Math.random() * 0.35
     : (isNear ? 0.22 : 0.12) + Math.random() * 0.1

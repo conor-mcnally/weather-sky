@@ -1,10 +1,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { FallProps, Sky, SkyChoice, SkyKind } from '../types'
+import type { FallProps, Sky, SkyChoice, SkyKind, WindLevel } from '../types'
 
 // Looks up the weather where the person is, every half hour, and draws faint
-// snow or rain behind the terminal while it's snowing or raining there.
+// snow, rain, sleet, fog or a storm behind the terminal while it's out there,
+// leaning with the wind.
 // Weather by Open-Meteo (open-meteo.com): free, no account or key. With no town
 // set, where the person is comes from their internet connection, by ipinfo.io.
 
@@ -17,11 +18,15 @@ const choice = atom({ plugin: 'weather-sky', key: 'choice' } as const, 'auto')
 const problem = atom({ plugin: 'weather-sky', key: 'problem' } as const, null)
 
 const REFRESH_MS = 30 * 60 * 1000
-const CHOICES: readonly SkyChoice[] = ['auto', 'snow', 'rain', 'off']
+const CHOICES: readonly SkyChoice[] = ['auto', 'snow', 'rain', 'sleet', 'fog', 'storm', 'off']
+const WORD_LIST = 'snow, rain, sleet, fog, storm, off, auto or refresh'
 
 // WMO weather codes, as Open-Meteo reports them.
 const SNOW_CODES = [71, 73, 75, 77, 85, 86]
-const RAIN_CODES = [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99]
+const RAIN_CODES = [51, 53, 55, 61, 63, 65, 80, 81, 82]
+const SLEET_CODES = [56, 57, 66, 67]
+const FOG_CODES = [45, 48]
+const STORM_CODES = [95, 96, 99]
 const HEAVY_CODES = [65, 67, 75, 82, 86, 95, 96, 99]
 const WORDS: Record<number, string> = {
   0: 'clear sky', 1: 'mainly clear', 2: 'partly cloudy', 3: 'overcast',
@@ -36,11 +41,25 @@ const WORDS: Record<number, string> = {
   95: 'thunderstorm', 96: 'thunderstorm with hail', 99: 'thunderstorm with heavy hail',
 }
 
-/** Reads a weather code as what falls. */
-export const skyOf = (code: number, place: string, at: number): Sky => ({
+/** Wind speed in km/h as a level: calm under 12, breezy to 30, windy to 50, very windy beyond. */
+export const windLevelOf = (kmh: number): WindLevel => (kmh >= 50 ? 3 : kmh >= 30 ? 2 : kmh >= 12 ? 1 : 0)
+
+const WIND_WORDS = ['', 'breezy', 'windy', 'very windy'] as const
+
+const kindOf = (code: number): SkyKind | null =>
+  SNOW_CODES.includes(code) ? 'snow'
+  : RAIN_CODES.includes(code) ? 'rain'
+  : SLEET_CODES.includes(code) ? 'sleet'
+  : FOG_CODES.includes(code) ? 'fog'
+  : STORM_CODES.includes(code) ? 'storm'
+  : null
+
+/** Reads a weather code, and the wind when known, as what the sky draws. */
+export const skyOf = (code: number, place: string, at: number, windKmh?: number): Sky => ({
   isFromConnection: false,
-  kind: SNOW_CODES.includes(code) ? 'snow' : RAIN_CODES.includes(code) ? 'rain' : null,
+  kind: kindOf(code),
   isHeavy: HEAVY_CODES.includes(code),
+  wind: windKmh !== undefined && Number.isFinite(windKmh) ? windLevelOf(windKmh) : 0,
   place,
   words: WORDS[code] ?? 'unknown weather',
   at,
@@ -100,16 +119,18 @@ const tryLookUp = async ($: EngineInterface, location: string): Promise<string |
     if (place === null) {
       return isAuto(location) ? "couldn't work out where you are from your connection" : `couldn't find "${location}"`
     }
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=weather_code`
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=weather_code,wind_speed_10m`
     const { ok, status, text } = await $.http.fetch(url, { timeoutMs: 15000 })
     if (!ok) {
       return `the weather service answered ${status}`
     }
-    const code = JSON.parse(text)?.current?.weather_code
+    const current = JSON.parse(text)?.current
+    const code = current?.weather_code
     if (typeof code !== 'number') {
       return 'the weather service sent no weather code'
     }
-    const next = { ...skyOf(code, place.name, await $.clock.now()), isFromConnection: place.isFromConnection }
+    const windKmh = typeof current?.wind_speed_10m === 'number' ? current.wind_speed_10m : undefined
+    const next = { ...skyOf(code, place.name, await $.clock.now(), windKmh), isFromConnection: place.isFromConnection }
     await update($, sky, () => next)
     await $.store.set('last', { location, sky: next })
 
@@ -119,17 +140,18 @@ const tryLookUp = async ($: EngineInterface, location: string): Promise<string |
   }
 }
 
-/** What to draw now, from the person's pick and the weather. */
-const fallOf = (picked: SkyChoice, weather: Sky | null): FallProps | null => {
+/** What to draw now, from the person's pick and the weather. Weather kept from before wind was read draws calm. */
+export const fallOf = (picked: SkyChoice, weather: Sky | null): FallProps | null => {
+  const wind: WindLevel = weather?.wind ?? 0
   if (picked === 'off') {
     return null
   }
-  if (picked === 'snow' || picked === 'rain') {
-    return { kind: picked, isHeavy: false }
+  if (picked !== 'auto') {
+    return { kind: picked, isHeavy: false, wind }
   }
   const kind: SkyKind | null = weather?.kind ?? null
 
-  return kind === null ? null : { kind, isHeavy: weather?.isHeavy ?? false }
+  return kind === null ? null : { kind, isHeavy: weather?.isHeavy ?? false, wind }
 }
 
 const describe = (picked: SkyChoice, weather: Sky | null, now: number, failed: string | null): string => {
@@ -137,7 +159,7 @@ const describe = (picked: SkyChoice, weather: Sky | null, now: number, failed: s
   const weatherLine =
     weather === null
       ? 'No weather looked up yet.'
-      : `${weather.place}${weather.isFromConnection ? ' (found from your internet connection)' : ''}: ${weather.words}, checked ${Math.max(0, Math.round((now - weather.at) / 60000))} min ago.`
+      : `${weather.place}${weather.isFromConnection ? ' (found from your internet connection)' : ''}: ${weather.words}${weather.wind ? `, ${WIND_WORDS[weather.wind]}` : ''}, checked ${Math.max(0, Math.round((now - weather.at) / 60000))} min ago.`
   const showing = shown === null ? 'nothing' : `${shown.isHeavy ? 'heavy ' : ''}${shown.kind}`
   const pick = picked === 'auto' ? 'following the weather' : `set to ${picked} with /sky`
 
@@ -152,8 +174,8 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'sky',
-      description: 'Weather sky: show the weather, or pick snow, rain, off, auto or refresh',
-      argumentHint: '[snow|rain|off|auto|refresh]',
+      description: `Weather sky: show the weather, or pick ${WORD_LIST}`,
+      argumentHint: '[snow|rain|sleet|fog|storm|off|auto|refresh]',
     })
 
     const stored = await $.store.get('choice')
@@ -187,7 +209,7 @@ export const register: Register = (on, options) => {
 
     if (word !== '') {
       if (!(CHOICES as readonly string[]).includes(word)) {
-        return { text: 'Use /sky with snow, rain, off, auto or refresh, or with nothing to see the weather.' }
+        return { text: `Use /sky with ${WORD_LIST}, or with nothing to see the weather.` }
       }
       const picked = word as SkyChoice
       await update($, choice, () => picked)

@@ -1,9 +1,10 @@
 # weather-sky
 
-A Claude Code mod that makes your terminal feel a little more like home: when it's snowing or raining where you are, faint snow or rain drifts down behind the conversation. On a dry day it shows nothing at all.
+A Claude Code mod that makes your terminal feel a little more like home: when it's snowing, raining, sleeting, foggy or stormy where you are, a faint version of it drifts behind the conversation. Rain and snow lean with the wind, fog drifts slowly sideways, and a storm glimmers now and then. On a dry day it shows nothing at all.
 
 - In Claude Code's fullscreen layout, the snow or rain falls in the empty space behind the conversation and never covers any text.
 - Outside the fullscreen layout, it falls in a thin strip, two rows tall, above the prompt.
+- In the wind, rain slants and snow drifts sideways; `/sky` says when it's breezy, windy or very windy.
 - It's sparse and muted on purpose. It rests while the window isn't focused, holds still for anyone who asks their terminal for reduced motion, and hides while a dialog or question is open.
 
 ## Install
@@ -27,7 +28,7 @@ claude plugin install weather-sky --marketplace conor-mcnally/weather-sky
 | Command | What it does |
 | --- | --- |
 | `/sky` | Shows the weather where you are and what's on screen |
-| `/sky snow` or `/sky rain` | Shows that effect whatever the weather, for a preview or just because |
+| `/sky snow`, `/sky rain`, `/sky sleet`, `/sky fog` or `/sky storm` | Shows that effect whatever the weather, for a preview or just because |
 | `/sky off` | Turns it off |
 | `/sky auto` | Follows the weather again (the default) |
 | `/sky refresh` | Checks the weather now |
@@ -41,7 +42,7 @@ The **Location** setting (under weather-sky in `/config`) is `auto` by default:
 - **auto** finds you from your internet connection: your IP address is sent to [ipinfo.io](https://ipinfo.io). It's usually right to the town or city, but it can be well off on a VPN or a mobile hotspot.
 - **A town or city** (such as `Galway`) or **coordinates** (`53.27,-9.05`) set the place yourself, and nothing goes to ipinfo.io.
 
-Either way, the place is sent to [Open-Meteo](https://open-meteo.com), a free weather service with no account or key, to look up the current weather.
+Either way, the place is sent to [Open-Meteo](https://open-meteo.com), a free weather service with no account or key, to look up the current weather and wind.
 
 ## How it works
 
