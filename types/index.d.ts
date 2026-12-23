@@ -30,6 +30,6 @@ export type FallProps = { kind: SkyKind; isHeavy: boolean; wind: WindLevel }
 
 declare module 'claude-code' {
   interface PluginState {
-    'weather-sky': { sky: Sky | null; choice: SkyChoice; problem: string | null }
+    'weather-sky': { sky: Sky | null; choice: SkyChoice; wind: WindLevel | null; problem: string | null }
   }
 }

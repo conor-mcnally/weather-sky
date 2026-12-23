@@ -29,6 +29,7 @@ claude plugin install weather-sky --marketplace conor-mcnally/weather-sky
 | --- | --- |
 | `/sky` | Shows the weather where you are and what's on screen |
 | `/sky snow`, `/sky rain`, `/sky sleet`, `/sky fog` or `/sky storm` | Shows that effect whatever the weather, for a preview or just because |
+| `/sky rain windy` | Adds a wind to any effect: `calm`, `breezy`, `windy` or `gale`. Leave it off to follow the real wind |
 | `/sky off` | Turns it off |
 | `/sky auto` | Follows the weather again (the default) |
 | `/sky refresh` | Checks the weather now |

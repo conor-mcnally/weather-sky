@@ -304,3 +304,34 @@ test('a glimmer goes out when the window loses focus mid-flash', { options: { lo
   expect((await ui.find({ type: 'Text', in: key }))?.props.dimColor).not.toBe(false)
   await ui.unmount()
 })
+
+test('a wind word after the effect overrides the real wind', () => {
+  const calm = { kind: 'rain', isHeavy: false, place: 'X', words: 'rain', at: 0, wind: 0 } as const
+  expect(fallOf('rain', calm, 2)).toEqual({ kind: 'rain', isHeavy: false, wind: 2 })
+  expect(fallOf('auto', { ...calm, wind: 1 }, null)).toEqual({ kind: 'rain', isHeavy: false, wind: 1 })
+  expect(fallOf('auto', { ...calm, wind: 1 }, 3)).toEqual({ kind: 'rain', isHeavy: false, wind: 3 })
+})
+
+test('/sky rain windy slants the rain on a calm day', { options: { location: 'Galway' } }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'rain windy', 0, 'underlay')
+  await ui.advance(2000)
+  expect((await ui.find({ type: 'Text', in: key }))?.text ?? '').toMatch(/╲/)
+  await ui.unmount()
+})
+
+test('/sky says which wind it was given, and drops it when given none', { options: { location: 'Galway' } }, async ($, on) => {
+  on('http.fetch', weatherAt(2, 0) as never)
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect((await $.command.run({ command: 'sky', args: 'storm gale' })).text).toContain('Showing storm, gale (')
+  expect((await $.command.run({ command: 'sky', args: 'storm' })).text).toContain('Showing storm (')
+})
+
+test('/sky names the wind words when it does not know one', { options: { location: 'Galway' } }, async ($, on) => {
+  on('http.fetch', weatherAt(2, 0) as never)
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect((await $.command.run({ command: 'sky', args: 'rain hurricane' })).text).toMatch(/calm, breezy, windy or gale/)
+})

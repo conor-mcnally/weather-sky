@@ -14,6 +14,8 @@ const isAuto = (location: string) => ['', 'auto'].includes(location.trim().toLow
 
 const sky = atom({ plugin: 'weather-sky', key: 'sky' } as const, null)
 const choice = atom({ plugin: 'weather-sky', key: 'choice' } as const, 'auto')
+/** A wind the person picked with /sky, over the real one; null follows the weather. */
+const windPick = atom({ plugin: 'weather-sky', key: 'wind' } as const, null)
 /** Why the last look-up failed, or null when it worked. */
 const problem = atom({ plugin: 'weather-sky', key: 'problem' } as const, null)
 
@@ -45,6 +47,9 @@ const WORDS: Record<number, string> = {
 export const windLevelOf = (kmh: number): WindLevel => (kmh >= 50 ? 3 : kmh >= 30 ? 2 : kmh >= 12 ? 1 : 0)
 
 const WIND_WORDS = ['', 'breezy', 'windy', 'very windy'] as const
+/** The words /sky takes after an effect, by wind level. */
+const WIND_PICKS = ['calm', 'breezy', 'windy', 'gale'] as const
+const isWindLevel = (n: unknown): n is WindLevel => n === 0 || n === 1 || n === 2 || n === 3
 
 const kindOf = (code: number): SkyKind | null =>
   SNOW_CODES.includes(code) ? 'snow'
@@ -140,9 +145,12 @@ const tryLookUp = async ($: EngineInterface, location: string): Promise<string |
   }
 }
 
-/** What to draw now, from the person's pick and the weather. Weather kept from before wind was read draws calm. */
-export const fallOf = (picked: SkyChoice, weather: Sky | null): FallProps | null => {
-  const wind: WindLevel = weather?.wind ?? 0
+/**
+ * What to draw now, from the person's pick, the weather, and a wind they picked
+ * (null: the real wind). Weather kept from before wind was read draws calm.
+ */
+export const fallOf = (picked: SkyChoice, weather: Sky | null, pickedWind: WindLevel | null = null): FallProps | null => {
+  const wind: WindLevel = pickedWind ?? weather?.wind ?? 0
   if (picked === 'off') {
     return null
   }
@@ -154,13 +162,14 @@ export const fallOf = (picked: SkyChoice, weather: Sky | null): FallProps | null
   return kind === null ? null : { kind, isHeavy: weather?.isHeavy ?? false, wind }
 }
 
-const describe = (picked: SkyChoice, weather: Sky | null, now: number, failed: string | null): string => {
-  const shown = fallOf(picked, weather)
+const describe = (picked: SkyChoice, weather: Sky | null, now: number, failed: string | null, pickedWind: WindLevel | null): string => {
+  const shown = fallOf(picked, weather, pickedWind)
   const weatherLine =
     weather === null
       ? 'No weather looked up yet.'
       : `${weather.place}${weather.isFromConnection ? ' (found from your internet connection)' : ''}: ${weather.words}${weather.wind ? `, ${WIND_WORDS[weather.wind]}` : ''}, checked ${Math.max(0, Math.round((now - weather.at) / 60000))} min ago.`
-  const showing = shown === null ? 'nothing' : `${shown.isHeavy ? 'heavy ' : ''}${shown.kind}`
+  const showing =
+    shown === null ? 'nothing' : `${shown.isHeavy ? 'heavy ' : ''}${shown.kind}${pickedWind === null ? '' : `, ${WIND_PICKS[pickedWind]}`}`
   const pick = picked === 'auto' ? 'following the weather' : `set to ${picked} with /sky`
 
   const failedLine = failed === null ? '' : `\nThe last weather check failed: ${failed}.`
@@ -175,12 +184,16 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'sky',
       description: `Weather sky: show the weather, or pick ${WORD_LIST}`,
-      argumentHint: '[snow|rain|sleet|fog|storm|off|auto|refresh]',
+      argumentHint: '[snow|rain|sleet|fog|storm|off|auto|refresh] [calm|breezy|windy|gale]',
     })
 
     const stored = await $.store.get('choice')
     if (typeof stored === 'string' && (CHOICES as readonly string[]).includes(stored)) {
       await update($, choice, () => stored as SkyChoice)
+    }
+    const storedWind = await $.store.get('wind')
+    if (isWindLevel(storedWind)) {
+      await update($, windPick, () => storedWind)
     }
 
     // Show the last weather at once, while a fresh look-up runs.
@@ -197,23 +210,30 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'sky' }, async ($, e) => {
-    const word = e.args.trim().toLowerCase()
+    const [word = '', windWord, ...rest] = e.args.trim().toLowerCase().split(/\s+/)
 
     if (word === 'refresh') {
       const failed = await lookUp($, location)
       const now = await $.clock.now()
       const head = failed ? `Couldn't refresh: ${failed}.\n` : ''
 
-      return { text: head + describe(await read($, choice), await read($, sky), now, null) }
+      return { text: head + describe(await read($, choice), await read($, sky), now, null, await read($, windPick)) }
     }
 
     if (word !== '') {
       if (!(CHOICES as readonly string[]).includes(word)) {
         return { text: `Use /sky with ${WORD_LIST}, or with nothing to see the weather.` }
       }
+      const wind = windWord === undefined ? null : (WIND_PICKS as readonly string[]).indexOf(windWord)
+      if (wind === -1 || rest.length > 0 || (wind !== null && word === 'off')) {
+        return { text: 'Add calm, breezy, windy or gale after the effect, such as /sky rain windy, or nothing to follow the real wind.' }
+      }
       const picked = word as SkyChoice
+      const pickedWind = isWindLevel(wind) ? wind : null
       await update($, choice, () => picked)
+      await update($, windPick, () => pickedWind)
       await $.store.set('choice', picked)
+      await $.store.set('wind', pickedWind)
     }
 
     // No weather yet: look it up now, so the answer says what went wrong.
@@ -225,12 +245,12 @@ export const register: Register = (on, options) => {
       ? '\nWrong place? Set your town under weather-sky in /config.'
       : ''
 
-    return { text: describe(await read($, choice), await read($, sky), await $.clock.now(), await read($, problem)) + help }
+    return { text: describe(await read($, choice), await read($, sky), await $.clock.now(), await read($, problem), await read($, windPick)) + help }
   })
 
   // Behind the whole window, in the fullscreen layout.
   on('ui.render', { component: 'Underlay' }, async ($, e, next) => {
-    const fall = fallOf(await read($, choice), await read($, sky))
+    const fall = fallOf(await read($, choice), await read($, sky), await read($, windPick))
     if (fall === null || e.surface !== 'terminal') {
       return next(e)
     }
@@ -246,7 +266,7 @@ export const register: Register = (on, options) => {
   // Outside the fullscreen layout there is no underlay: a thin strip above the
   // prompt instead.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const fall = fallOf(await read($, choice), await read($, sky))
+    const fall = fallOf(await read($, choice), await read($, sky), await read($, windPick))
     if (fall === null || e.surface !== 'terminal' || e.viewport?.isFullscreen !== false) {
       return next(e)
     }
