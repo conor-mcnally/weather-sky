@@ -13,6 +13,8 @@ const isAuto = (location: string) => ['', 'auto'].includes(location.trim().toLow
 
 const sky = atom({ plugin: 'weather-sky', key: 'sky' } as const, null)
 const choice = atom({ plugin: 'weather-sky', key: 'choice' } as const, 'auto')
+/** Why the last look-up failed, or null when it worked. */
+const problem = atom({ plugin: 'weather-sky', key: 'problem' } as const, null)
 
 const REFRESH_MS = 30 * 60 * 1000
 const CHOICES: readonly SkyChoice[] = ['auto', 'snow', 'rain', 'off']
@@ -84,8 +86,15 @@ const findPlace = async ($: EngineInterface, location: string): Promise<Place | 
   return { latitude: found.latitude, longitude: found.longitude, name: String(found.name ?? location), isFromConnection: false }
 }
 
-/** Looks the weather up; resolves the reason when it can't. */
+/** Looks the weather up; resolves the reason when it can't, and keeps it for /sky. */
 const lookUp = async ($: EngineInterface, location: string): Promise<string | undefined> => {
+  const failed = await tryLookUp($, location)
+  await update($, problem, () => failed ?? null)
+
+  return failed
+}
+
+const tryLookUp = async ($: EngineInterface, location: string): Promise<string | undefined> => {
   try {
     const place = await findPlace($, location)
     if (place === null) {
@@ -123,7 +132,7 @@ const fallOf = (picked: SkyChoice, weather: Sky | null): FallProps | null => {
   return kind === null ? null : { kind, isHeavy: weather?.isHeavy ?? false }
 }
 
-const describe = (picked: SkyChoice, weather: Sky | null, now: number): string => {
+const describe = (picked: SkyChoice, weather: Sky | null, now: number, failed: string | null): string => {
   const shown = fallOf(picked, weather)
   const weatherLine =
     weather === null
@@ -132,7 +141,9 @@ const describe = (picked: SkyChoice, weather: Sky | null, now: number): string =
   const showing = shown === null ? 'nothing' : `${shown.isHeavy ? 'heavy ' : ''}${shown.kind}`
   const pick = picked === 'auto' ? 'following the weather' : `set to ${picked} with /sky`
 
-  return `${weatherLine}\nShowing ${showing} (${pick}).`
+  const failedLine = failed === null ? '' : `\nThe last weather check failed: ${failed}.`
+
+  return `${weatherLine}\nShowing ${showing} (${pick}).${failedLine}`
 }
 
 export const register: Register = (on, options) => {
@@ -171,7 +182,7 @@ export const register: Register = (on, options) => {
       const now = await $.clock.now()
       const head = failed ? `Couldn't refresh: ${failed}.\n` : ''
 
-      return { text: head + describe(await read($, choice), await read($, sky), now) }
+      return { text: head + describe(await read($, choice), await read($, sky), now, null) }
     }
 
     if (word !== '') {
@@ -183,11 +194,16 @@ export const register: Register = (on, options) => {
       await $.store.set('choice', picked)
     }
 
+    // No weather yet: look it up now, so the answer says what went wrong.
+    if ((await read($, sky)) === null) {
+      await lookUp($, location)
+    }
+
     const help = isAuto(location)
       ? '\nWrong place? Set your town under weather-sky in /config.'
       : ''
 
-    return { text: describe(await read($, choice), await read($, sky), await $.clock.now()) + help }
+    return { text: describe(await read($, choice), await read($, sky), await $.clock.now(), await read($, problem)) + help }
   })
 
   // Behind the whole window, in the fullscreen layout.

@@ -25,6 +25,6 @@ export type FallProps = { kind: SkyKind; isHeavy: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
-    'weather-sky': { sky: Sky | null; choice: SkyChoice }
+    'weather-sky': { sky: Sky | null; choice: SkyChoice; problem: string | null }
   }
 }
