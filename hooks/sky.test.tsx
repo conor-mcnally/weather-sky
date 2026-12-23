@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
 
 import { fallOf, skyOf, windLevelOf } from './register'
 
@@ -163,3 +164,84 @@ test('outside fullscreen, rain falls in a strip above the prompt', { options: { 
   expect((drawn?.text ?? '').split('\n')).toHaveLength(2)
   await ui.unmount()
 })
+
+/** On a dry day with the given wind, forces a kind with /sky and mounts the sky: big underlay, or the strip. */
+const forced = async ($: Engine, on: On, word: string, wind: number, where: 'underlay' | 'strip') => {
+  on('http.fetch', weatherAt(2, wind) as never)
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  await $.command.run({ command: 'sky', args: word })
+  if (where === 'strip') {
+    const ui = await $.ui.mount({ ...STRIP, viewport: { columns: 60, rows: 30, isFullscreen: false } })
+    await ui.resize({ columns: 60, rows: 2 })
+
+    return { ui, key: 'sky-strip' }
+  }
+  const ui = await $.ui.mount(UNDERLAY)
+  await ui.resize({ columns: 120, rows: 40 })
+
+  return { ui, key: 'sky' }
+}
+
+const cells = (text: string) => text.replace(/[\s]/g, '').length
+
+test('fog drifts in the background, sideways', { options: { location: 'Galway' } }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'fog', 0, 'underlay')
+  await ui.advance(2000)
+  const text = (await ui.find({ type: 'Text', in: key }))?.text ?? ''
+  expect(text).toMatch(/[~-]/)
+  expect(text).not.toMatch(/[│╵.·]/)
+  expect(text.split('\n')).toHaveLength(40)
+  await ui.unmount()
+})
+
+test('sleet mixes rain and snow', { options: { location: 'Galway' } }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'sleet', 0, 'underlay')
+  await ui.advance(2000)
+  const text = (await ui.find({ type: 'Text', in: key }))?.text ?? ''
+  expect(text).toMatch(/[│╵]/)
+  expect(text).toMatch(/[.·]/)
+  await ui.unmount()
+})
+
+test('windy rain slants', { options: { location: 'Galway' } }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'rain', 35, 'underlay')
+  await ui.advance(2000)
+  expect((await ui.find({ type: 'Text', in: key }))?.text ?? '').toMatch(/╲/)
+  await ui.unmount()
+})
+
+test('calm rain falls straight', { options: { location: 'Galway' } }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'rain', 0, 'underlay')
+  await ui.advance(2000)
+  const text = (await ui.find({ type: 'Text', in: key }))?.text ?? ''
+  expect(text).toMatch(/[│╵]/)
+  expect(text).not.toMatch(/╲/)
+  await ui.unmount()
+})
+
+test('a gale carries drops round, not away', { options: { location: 'Galway' } }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'rain', 80, 'underlay')
+  await ui.advance(2000)
+  const before = cells((await ui.find({ type: 'Text', in: key }))?.text ?? '')
+  await ui.advance(28000)
+  const after = cells((await ui.find({ type: 'Text', in: key }))?.text ?? '')
+  expect(before).toBeGreaterThan(0)
+  expect(after).toBeGreaterThan(before * 0.5)
+  expect(after).toBeLessThan(before * 1.5)
+  await ui.unmount()
+})
+
+for (const word of ['fog', 'sleet']) {
+  test(`${word} stays in the two-row strip`, { options: { location: 'Galway' } }, async ($, on) => {
+    const { ui, key } = await forced($, on, word, 35, 'strip')
+    await ui.advance(2000)
+    const lines = ((await ui.find({ type: 'Text', in: key }))?.text ?? '').split('\n')
+    expect(lines).toHaveLength(2)
+    for (const line of lines) {
+      expect([...line].length).toBeLessThanOrEqual(60)
+    }
+    await ui.unmount()
+  })
+}

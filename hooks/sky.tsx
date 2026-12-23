@@ -16,6 +16,8 @@ type Drop = {
   phase: number
   /** Nearer drops are drawn a little bolder. */
   isNear: boolean
+  /** Falls and looks like snow; in sleet, every other drop. */
+  isSnowy: boolean
 }
 
 type Sim = {
@@ -32,28 +34,50 @@ const TICK_MS = 140
 
 // Cells per drop: higher is sparser. Kept sparse on purpose, so it stays in the
 // background.
-const SPACING = { snow: 170, rain: 210, sleet: 210, fog: 170, storm: 210 } as const
+const SPACING = { snow: 170, rain: 210, sleet: 190, fog: 260, storm: 210 } as const
 
 const SNOW_GLYPHS = { near: '·', far: '.', big: '*' } as const
 const RAIN_GLYPHS = { near: '│', far: '╵', big: '│' } as const
-const GLYPHS = { snow: SNOW_GLYPHS, rain: RAIN_GLYPHS, sleet: RAIN_GLYPHS, fog: SNOW_GLYPHS, storm: RAIN_GLYPHS } as const
+const SLANT_GLYPHS = { near: '╲', far: '╲', big: '╲' } as const
+const FOG_GLYPHS = { near: '~', far: '-', big: '~' } as const
 
-const COLORS = { snow: '#8d97a6', rain: '#5a7590', sleet: '#5a7590', fog: '#8d97a6', storm: '#5a7590' } as const
+const COLORS = { snow: '#8d97a6', rain: '#5a7590', sleet: '#5a7590', fog: '#7d848c', storm: '#5a7590' } as const
 
-const newDrop = (sim: Sim, isAnywhere: boolean): Drop => {
+/** Columns a tick the wind carries a rain drop, by wind level; snow goes half as far. */
+const DRIFT = [0, 0.15, 0.4, 0.8] as const
+/** Fog drifts a little even on a still day. */
+const FOG_DRIFT = 0.1
+
+const isFog = (sim: Sim) => sim.props.kind === 'fog'
+
+const driftOf = (sim: Sim, drop: Drop): number => {
+  const wind = DRIFT[sim.props.wind] ?? 0
+  if (isFog(sim)) {
+    return FOG_DRIFT + wind / 2
+  }
+
+  return drop.isSnowy ? wind / 2 : wind
+}
+
+const newDrop = (sim: Sim, isAnywhere: boolean, index: number): Drop => {
   const isNear = Math.random() < 0.35
-  const isRain = sim.props.kind === 'rain' || sim.props.kind === 'sleet' || sim.props.kind === 'storm'
-  const speed = isRain
-    ? (isNear ? 0.9 : 0.55) + Math.random() * 0.35
-    : (isNear ? 0.22 : 0.12) + Math.random() * 0.1
+  const kind = sim.props.kind
+  const isSnowy = kind === 'snow' || (kind === 'sleet' && index % 2 === 1)
+  const speed = isFog(sim)
+    ? 0
+    : isSnowy
+      ? (isNear ? 0.22 : 0.12) + Math.random() * 0.1
+      : (isNear ? 0.9 : 0.55) + Math.random() * 0.35
 
   return {
     x: Math.random() * sim.columns,
-    y: isAnywhere ? Math.random() * sim.rows : -Math.random() * 4,
+    // Fog never falls, so it starts anywhere and stays on its row.
+    y: isAnywhere || isFog(sim) ? Math.random() * sim.rows : -Math.random() * 4,
     speed,
-    sway: isRain ? 0 : 0.3 + Math.random() * 0.5,
+    sway: isSnowy ? 0.3 + Math.random() * 0.5 : 0,
     phase: Math.random() * Math.PI * 2,
     isNear,
+    isSnowy,
   }
 }
 
@@ -62,7 +86,7 @@ const seed = (sim: Sim) => {
   const count = Math.min(400, Math.max(3, Math.round((sim.columns * sim.rows) / spacing)))
   sim.drops = []
   for (let i = 0; i < count; i++) {
-    sim.drops.push(newDrop(sim, true))
+    sim.drops.push(newDrop(sim, true, i))
   }
 }
 
@@ -74,14 +98,18 @@ const step = (sim: Sim) => {
       continue
     }
     drop.y += drop.speed
+    // The wind carries drops off the right edge and back in on the left.
+    drop.x = sim.columns > 0 ? (drop.x + driftOf(sim, drop)) % sim.columns : drop.x
     if (drop.y >= sim.rows) {
-      sim.drops[i] = newDrop(sim, false)
+      sim.drops[i] = newDrop(sim, false, i)
     }
   }
 }
 
+const glyphsOf = (sim: Sim, drop: Drop) =>
+  isFog(sim) ? FOG_GLYPHS : drop.isSnowy ? SNOW_GLYPHS : sim.props.wind >= 2 ? SLANT_GLYPHS : RAIN_GLYPHS
+
 const draw = (sim: Sim): string => {
-  const glyphs = GLYPHS[sim.props.kind]
   const grid: string[][] = []
   for (let r = 0; r < sim.rows; r++) {
     grid.push(new Array<string>(sim.columns).fill(' '))
@@ -98,6 +126,7 @@ const draw = (sim: Sim): string => {
     if (line === undefined) {
       continue
     }
+    const glyphs = glyphsOf(sim, drop)
     line[col] = isBig ? glyphs.big : drop.isNear ? glyphs.near : glyphs.far
   }
 
