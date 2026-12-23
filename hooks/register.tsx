@@ -20,8 +20,10 @@ const windPick = atom({ plugin: 'weather-sky', key: 'wind' } as const, null)
 const problem = atom({ plugin: 'weather-sky', key: 'problem' } as const, null)
 
 const REFRESH_MS = 30 * 60 * 1000
-const CHOICES: readonly SkyChoice[] = ['auto', 'snow', 'rain', 'sleet', 'fog', 'storm', 'off']
-const WORD_LIST = 'snow, rain, sleet, fog, storm, off, auto or refresh'
+const CHOICES: readonly SkyChoice[] = ['auto', 'snow', 'rain', 'sleet', 'fog', 'storm', 'gust', 'off']
+const WORD_LIST = 'snow, rain, sleet, fog, storm, windy, gale, off, auto or refresh'
+/** On their own, these show gusts: /sky windy, /sky gale. */
+const GUST_WORDS: Record<string, WindLevel> = { windy: 2, gale: 3 }
 
 // WMO weather codes, as Open-Meteo reports them.
 const SNOW_CODES = [71, 73, 75, 77, 85, 86]
@@ -154,10 +156,15 @@ export const fallOf = (picked: SkyChoice, weather: Sky | null, pickedWind: WindL
   if (picked === 'off') {
     return null
   }
+  if (picked === 'gust') {
+    // Gusts are at least windy.
+    return { kind: 'gust', isHeavy: false, wind: wind >= 2 ? wind : 2 }
+  }
   if (picked !== 'auto') {
     return { kind: picked, isHeavy: false, wind }
   }
-  const kind: SkyKind | null = weather?.kind ?? null
+  // Nothing falling: gusts from windy up, nothing on a calm or breezy day.
+  const kind: SkyKind | null = weather?.kind ?? (wind >= 2 ? 'gust' : null)
 
   return kind === null ? null : { kind, isHeavy: weather?.isHeavy ?? false, wind }
 }
@@ -169,7 +176,7 @@ const describe = (picked: SkyChoice, weather: Sky | null, now: number, failed: s
       ? 'No weather looked up yet.'
       : `${weather.place}${weather.isFromConnection ? ' (found from your internet connection)' : ''}: ${weather.words}${weather.wind ? `, ${WIND_WORDS[weather.wind]}` : ''}, checked ${Math.max(0, Math.round((now - weather.at) / 60000))} min ago.`
   const showing =
-    shown === null ? 'nothing' : `${shown.isHeavy ? 'heavy ' : ''}${shown.kind}${pickedWind === null ? '' : `, ${WIND_PICKS[pickedWind]}`}`
+    shown === null ? 'nothing' : `${shown.isHeavy ? 'heavy ' : ''}${shown.kind === 'gust' ? 'gusts' : shown.kind}${pickedWind === null ? '' : `, ${WIND_PICKS[pickedWind]}`}`
   const pick = picked === 'auto' ? 'following the weather' : `set to ${picked} with /sky`
 
   const failedLine = failed === null ? '' : `\nThe last weather check failed: ${failed}.`
@@ -184,7 +191,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'sky',
       description: `Weather sky: show the weather, or pick ${WORD_LIST}`,
-      argumentHint: '[snow|rain|sleet|fog|storm|off|auto|refresh] [calm|breezy|windy|gale]',
+      argumentHint: '[snow|rain|sleet|fog|storm|windy|gale|off|auto|refresh] [calm|breezy|windy|gale]',
     })
 
     const stored = await $.store.get('choice')
@@ -210,7 +217,14 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'sky' }, async ($, e) => {
-    const [word = '', windWord, ...rest] = e.args.trim().toLowerCase().split(/\s+/)
+    const [typed = '', typedWind, ...rest] = e.args.trim().toLowerCase().split(/\s+/)
+    // /sky windy and /sky gale on their own are gusts with that wind.
+    const gustWind = GUST_WORDS[typed]
+    if (gustWind !== undefined && typedWind !== undefined) {
+      return { text: `Use /sky ${typed} on its own for gusts, or a wind word after another effect, such as /sky rain ${typed}.` }
+    }
+    const word = gustWind === undefined ? typed : 'gust'
+    const windWord = gustWind === undefined ? typedWind : typed
 
     if (word === 'refresh') {
       const failed = await lookUp($, location)

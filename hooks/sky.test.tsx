@@ -91,7 +91,7 @@ test('/sky takes the new words and lists them when it does not know one', { opti
   for (const word of ['sleet', 'fog', 'storm']) {
     expect((await $.command.run({ command: 'sky', args: word })).text).toContain(`Showing ${word}`)
   }
-  expect((await $.command.run({ command: 'sky', args: 'hail' })).text).toMatch(/snow, rain, sleet, fog, storm, off, auto or refresh/)
+  expect((await $.command.run({ command: 'sky', args: 'hail' })).text).toMatch(/snow, rain, sleet, fog, storm, windy, gale, off, auto or refresh/)
 })
 
 test('snow where the person is falls behind the window', { options: { location: 'Galway' } }, async ($, on) => {
@@ -334,4 +334,108 @@ test('/sky names the wind words when it does not know one', { options: { locatio
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.settle()
   expect((await $.command.run({ command: 'sky', args: 'rain hurricane' })).text).toMatch(/calm, breezy, windy or gale/)
+})
+
+test('a dry, windy day reads as gusts; a breezy one as nothing', () => {
+  const dry = { kind: null, isHeavy: false, place: 'X', words: 'clear sky', at: 0 } as const
+  expect(fallOf('auto', { ...dry, wind: 2 })).toEqual({ kind: 'gust', isHeavy: false, wind: 2 })
+  expect(fallOf('auto', { ...dry, wind: 1 })).toBe(null)
+  expect(fallOf('gust', { ...dry, wind: 0 }, 3)).toEqual({ kind: 'gust', isHeavy: false, wind: 3 })
+  expect(fallOf('gust', { ...dry, wind: 0 }, null)).toEqual({ kind: 'gust', isHeavy: false, wind: 2 })
+})
+
+test('gusts blow across a dry, windy day', { options: { location: 'Galway' } }, async ($, on) => {
+  on('http.fetch', weatherAt(1, 35) as never)
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount(UNDERLAY)
+  await ui.resize({ columns: 120, rows: 40 })
+  await ui.advance(2000)
+  expect((await ui.find({ type: 'Text', in: 'sky' }))?.text ?? '').toMatch(/~+@/)
+  await ui.unmount()
+})
+
+test('a dry, breezy day still draws nothing', { options: { location: 'Galway' } }, async ($, on) => {
+  on('http.fetch', weatherAt(1, 20) as never)
+  on('ui.render', ($, e) => {
+    const { Box } = $.ui.resolve(e)
+
+    return <Box key="engine" />
+  })
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount(UNDERLAY)
+  expect(await ui.find({ key: 'sky' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('/sky windy and /sky gale show gusts on a calm day', { options: { location: 'Galway' } }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'windy', 0, 'underlay')
+  expect((await $.command.run({ command: 'sky', args: '' })).text).toContain('Showing gusts, windy (')
+  await ui.advance(2000)
+  expect((await ui.find({ type: 'Text', in: key }))?.text ?? '').toMatch(/~+@/)
+  expect((await $.command.run({ command: 'sky', args: 'gale' })).text).toContain('Showing gusts, gale (')
+  await ui.unmount()
+})
+
+/** The column of the one `@` on each row that has exactly one. */
+const heads = (text: string) => {
+  const found = new Map<number, number>()
+  text.split('\n').forEach((line, row) => {
+    const chars = [...line]
+    if (chars.filter(c => c === '@').length === 1) {
+      found.set(row, chars.indexOf('@'))
+    }
+  })
+
+  return found
+}
+
+test('gusts blow left to right', { options: { location: 'Galway' } }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'windy', 0, 'underlay')
+  await ui.advance(1400)
+  const before = heads((await ui.find({ type: 'Text', in: key }))?.text ?? '')
+  await ui.advance(140)
+  const after = heads((await ui.find({ type: 'Text', in: key }))?.text ?? '')
+  const both = [...before.keys()].filter(row => after.has(row))
+  expect(both.length).toBeGreaterThan(0)
+  for (const row of both) {
+    expect(after.get(row) ?? 0).toBeGreaterThan(before.get(row) ?? 0)
+  }
+  await ui.unmount()
+})
+
+const gustLengths = (text: string) => [...text.matchAll(/~+@/g)].map(m => [...m[0]].length)
+
+test('gale gusts are longer than windy ones', { options: { location: 'Galway' } }, async ($, on) => {
+  const windy = await forced($, on, 'windy', 0, 'underlay')
+  await windy.ui.advance(2000)
+  const windyLengths = gustLengths((await windy.ui.find({ type: 'Text', in: windy.key }))?.text ?? '')
+  expect(windyLengths.length).toBeGreaterThan(0)
+  expect(Math.max(...windyLengths)).toBeLessThanOrEqual(14)
+  await windy.ui.unmount()
+  await $.command.run({ command: 'sky', args: 'gale' })
+  const gale = await $.ui.mount(UNDERLAY)
+  await gale.resize({ columns: 120, rows: 40 })
+  let longest = 0
+  for (let t = 0; t < 4000; t += 140) {
+    await gale.advance(140)
+    longest = Math.max(longest, ...gustLengths((await gale.find({ type: 'Text', in: 'sky' }))?.text ?? ''), 0)
+  }
+  expect(longest).toBeGreaterThanOrEqual(15)
+  expect(longest).toBeLessThanOrEqual(20)
+  await gale.unmount()
+})
+
+test('gusts stay in the two-row strip', { options: { location: 'Galway' } }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'gale', 0, 'strip')
+  await ui.advance(2000)
+  const lines = ((await ui.find({ type: 'Text', in: key }))?.text ?? '').split('\n')
+  expect(lines).toHaveLength(2)
+  for (const line of lines) {
+    expect([...line].length).toBeLessThanOrEqual(60)
+  }
+  await ui.unmount()
 })

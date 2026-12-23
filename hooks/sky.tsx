@@ -18,6 +18,8 @@ type Drop = {
   isNear: boolean
   /** Falls and looks like snow; in sleet, every other drop. */
   isSnowy: boolean
+  /** A gust's cells, its `@` included; 0 for anything that falls or drifts. */
+  length: number
 }
 
 type Sim = {
@@ -38,7 +40,7 @@ const TICK_MS = 140
 
 // Cells per drop: higher is sparser. Kept sparse on purpose, so it stays in the
 // background.
-const SPACING = { snow: 170, rain: 210, sleet: 190, fog: 260, storm: 210 } as const
+const SPACING = { snow: 170, rain: 210, sleet: 190, fog: 260, storm: 210, gust: 0 } as const
 
 const SNOW_GLYPHS = { near: '·', far: '.', big: '*' } as const
 const RAIN_GLYPHS = { near: '│', far: '╵', big: '│' } as const
@@ -51,7 +53,7 @@ const FLASH_COLOR = '#9fb4c8'
 /** Ticks until a storm next glimmers: 20 to 40 seconds. */
 const ticksToFlash = () => Math.round((20000 + Math.random() * 20000) / TICK_MS)
 
-const COLORS = { snow: '#8d97a6', rain: '#5a7590', sleet: '#5a7590', fog: '#7d848c', storm: '#5a7590' } as const
+const COLORS = { snow: '#8d97a6', rain: '#5a7590', sleet: '#5a7590', fog: '#7d848c', storm: '#5a7590', gust: '#7d848c' } as const
 
 /** Columns a tick the wind carries a rain drop, by wind level; snow goes half as far. */
 const DRIFT = [0, 0.15, 0.4, 0.8] as const
@@ -59,6 +61,29 @@ const DRIFT = [0, 0.15, 0.4, 0.8] as const
 const FOG_DRIFT = 0.1
 
 const isFog = (sim: Sim) => sim.props.kind === 'fog'
+const isGust = (sim: Sim) => sim.props.kind === 'gust'
+
+/**
+ * A cartoon gust, `~~~~~~~~@`, blowing left to right on one row: 8 to 14 cells
+ * when windy, 15 to 20 at gale. Its x is the `@`'s column. A new one starts just
+ * off the left edge.
+ */
+const newGust = (sim: Sim, isAnywhere: boolean): Drop => {
+  const isGale = sim.props.wind >= 3
+  const length = isGale ? 15 + Math.floor(Math.random() * 6) : 8 + Math.floor(Math.random() * 7)
+
+  return {
+    // Back on screen within a few ticks, so the sky never goes empty for long.
+    x: isAnywhere ? Math.random() * sim.columns : -Math.random() * 12,
+    y: Math.floor(Math.random() * sim.rows),
+    speed: isGale ? 3 + Math.random() * 1.5 : 2 + Math.random(),
+    sway: 0,
+    phase: 0,
+    isNear: true,
+    isSnowy: false,
+    length,
+  }
+}
 
 const driftOf = (sim: Sim, drop: Drop): number => {
   const wind = DRIFT[sim.props.wind] ?? 0
@@ -88,6 +113,7 @@ const newDrop = (sim: Sim, isAnywhere: boolean, index: number): Drop => {
     phase: Math.random() * Math.PI * 2,
     isNear,
     isSnowy,
+    length: 0,
   }
 }
 
@@ -97,6 +123,14 @@ const seed = (sim: Sim) => {
   const spacing = SPACING[sim.props.kind] / (isHeavy ? 2 : 1)
   sim.nextFlashTick = sim.tick + ticksToFlash()
   sim.isFlashing = false
+  if (isGust(sim)) {
+    sim.drops = []
+    for (let i = 0; i < (sim.props.wind >= 3 ? 4 : 3); i++) {
+      sim.drops.push(newGust(sim, true))
+    }
+
+    return
+  }
   const count = Math.min(400, Math.max(3, Math.round((sim.columns * sim.rows) / spacing)))
   sim.drops = []
   for (let i = 0; i < count; i++) {
@@ -114,6 +148,14 @@ const step = (sim: Sim) => {
   for (let i = 0; i < sim.drops.length; i++) {
     const drop = sim.drops[i]
     if (drop === undefined) {
+      continue
+    }
+    if (isGust(sim)) {
+      // Blown off the right edge, its tail too: a new one on another row.
+      drop.x += drop.speed
+      if (drop.x - drop.length + 1 >= sim.columns) {
+        sim.drops[i] = newGust(sim, false)
+      }
       continue
     }
     drop.y += drop.speed
@@ -136,6 +178,18 @@ const draw = (sim: Sim): string => {
   for (const drop of sim.drops) {
     const row = Math.floor(drop.y)
     if (row < 0 || row >= sim.rows) {
+      continue
+    }
+    if (drop.length > 0) {
+      // A gust: its `@` at x, its tail to the left, cut at both edges.
+      const gustLine = grid[row]
+      const head = Math.floor(drop.x)
+      for (let k = 0; k < drop.length && gustLine !== undefined; k++) {
+        const col = head - k
+        if (col >= 0 && col < sim.columns) {
+          gustLine[col] = k === 0 ? '@' : '~'
+        }
+      }
       continue
     }
     const sway = drop.sway * Math.sin(drop.phase + sim.tick * 0.12)
@@ -175,7 +229,11 @@ const Fall: ClientModule<FallProps, State> = (props, surface: ClientSurface<Stat
   }
 
   const sim = surface.state.sim
-  const isNewWeather = sim.props.kind !== props.kind || sim.props.isHeavy !== props.isHeavy
+  // Gusts change shape with the wind, so a new wind brings new gusts.
+  const isNewWeather =
+    sim.props.kind !== props.kind ||
+    sim.props.isHeavy !== props.isHeavy ||
+    (props.kind === 'gust' && sim.props.wind !== props.wind)
   const isResized = sim.columns !== columns || sim.rows !== rows
   sim.props = props
   sim.columns = columns
