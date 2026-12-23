@@ -1,0 +1,5 @@
+{
+  "name": "weather-sky",
+  "owner": { "name": "conor-mcnally" },
+  "plugins": [{ "name": "weather-sky", "source": "./" }]
+}

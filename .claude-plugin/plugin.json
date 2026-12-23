@@ -1,0 +1,14 @@
+{
+  "name": "weather-sky",
+  "version": "0.1.0",
+  "description": "Faint snow or rain drifting behind the terminal when it's snowing or raining where you are",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "location": {
+      "type": "string",
+      "title": "Location",
+      "description": "auto finds you from your internet connection (your IP address goes to ipinfo.io; it can be off on a VPN). Or a town or city, such as Galway, or coordinates as lat,lon. The place goes to Open-Meteo, a free weather service, to look up the weather.",
+      "default": "auto"
+    }
+  }
+}

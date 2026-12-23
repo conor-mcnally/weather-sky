@@ -1,0 +1,48 @@
+# weather-sky
+
+A Claude Code mod that makes your terminal feel a little more like home: when it's snowing or raining where you are, faint snow or rain drifts down behind the conversation. On a dry day it shows nothing at all.
+
+- In Claude Code's fullscreen layout, the snow or rain falls in the empty space behind the conversation and never covers any text.
+- Outside the fullscreen layout, it falls in a thin strip, two rows tall, above the prompt.
+- It's sparse and muted on purpose. It rests while the window isn't focused, holds still for anyone who asks their terminal for reduced motion, and hides while a dialog or question is open.
+
+## Install
+
+At the prompt of a terminal session:
+
+```
+/plugin install weather-sky --marketplace conor-mcnally/weather-sky
+```
+
+Answer `y` to add the marketplace, then press Enter to install it for your user.
+
+From a shell:
+
+```
+claude plugin install weather-sky --marketplace conor-mcnally/weather-sky
+```
+
+## Use
+
+| Command | What it does |
+| --- | --- |
+| `/sky` | Shows the weather where you are and what's on screen |
+| `/sky snow` or `/sky rain` | Shows that effect whatever the weather, for a preview or just because |
+| `/sky off` | Turns it off |
+| `/sky auto` | Follows the weather again (the default) |
+| `/sky refresh` | Checks the weather now |
+
+Your choice is remembered across sessions. The weather is checked when a session starts and every 30 minutes after that.
+
+## Location
+
+The **Location** setting (under weather-sky in `/config`) is `auto` by default:
+
+- **auto** finds you from your internet connection: your IP address is sent to [ipinfo.io](https://ipinfo.io). It's usually right to the town or city, but it can be well off on a VPN or a mobile hotspot.
+- **A town or city** (such as `Galway`) or **coordinates** (`53.27,-9.05`) set the place yourself, and nothing goes to ipinfo.io.
+
+Either way, the place is sent to [Open-Meteo](https://open-meteo.com), a free weather service with no account or key, to look up the current weather.
+
+## How it works
+
+`hooks/register.tsx` looks up the weather and decides what falls. `hooks/sky.tsx` draws it: it runs in the terminal's own drawing thread, on the terminal's frame clock, so the animation costs nothing between frames.
