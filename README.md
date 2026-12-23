@@ -1,6 +1,6 @@
 # weather-sky
 
-A Claude Code mod that makes your terminal feel a little more like home: when it's snowing, raining, sleeting, foggy or stormy where you are, a faint version of it drifts behind the conversation. Rain and snow lean with the wind, fog drifts slowly sideways, and a storm glimmers now and then. On a dry but windy day, little cartoon gusts (`~~~~~~~@`) blow across instead. On a calm or breezy dry day it shows nothing at all.
+A Claude Code mod that makes your terminal feel a little more like home: when it's snowing, raining, sleeting, foggy or stormy where you are, a faint version of it drifts behind the conversation. Drizzle is a few fine specks; heavy rain streams down in long streaks and splashes along the bottom. Rain and snow lean with the wind, fog drifts slowly sideways, and a storm glimmers now and then. On a dry but windy day, little cartoon gusts (`~~~~~~~@`) blow across instead. On a calm or breezy dry day it shows nothing at all.
 
 - In Claude Code's fullscreen layout, the weather shows in the empty space behind the conversation and never covers any text.
 - Outside the fullscreen layout, it shows in a thin strip, two rows tall, above the prompt.
@@ -28,7 +28,7 @@ claude plugin install weather-sky --marketplace conor-mcnally/weather-sky
 | Command | What it does |
 | --- | --- |
 | `/sky` | Shows the weather where you are and what's on screen |
-| `/sky snow`, `/sky rain`, `/sky sleet`, `/sky fog` or `/sky storm` | Shows that effect whatever the weather, for a preview or just because |
+| `/sky snow`, `/sky drizzle`, `/sky rain`, `/sky downpour`, `/sky sleet`, `/sky fog` or `/sky storm` | Shows that effect whatever the weather, for a preview or just because |
 | `/sky windy` or `/sky gale` | Shows gusts whatever the weather |
 | `/sky rain windy` | Adds a wind to any effect: `calm`, `breezy`, `windy` or `gale`. Leave it off to follow the real wind |
 | `/sky off` | Turns it off |

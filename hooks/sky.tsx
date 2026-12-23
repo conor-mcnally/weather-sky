@@ -1,6 +1,6 @@
 import type { ClientModule, ClientSurface } from 'claude-code'
 
-import type { FallProps } from '../types'
+import type { Amount, FallProps } from '../types'
 
 // The falling layer itself. It runs in the terminal's own drawing thread, on the
 // terminal's frame clock, so the animation costs the hooks module nothing: the
@@ -32,6 +32,8 @@ type Sim = {
   nextFlashTick: number
   /** This tick, a storm's drops are drawn brighter. */
   isFlashing: boolean
+  /** Where heavy rain just landed on the bottom row, and for how many more ticks. */
+  splashes: { col: number; ticks: number }[]
 }
 
 type State = { sim: Sim; frame: number }
@@ -44,6 +46,8 @@ const SPACING = { snow: 170, rain: 210, sleet: 190, fog: 260, storm: 210, gust: 
 
 const SNOW_GLYPHS = { near: '·', far: '.', big: '*' } as const
 const RAIN_GLYPHS = { near: '│', far: '╵', big: '│' } as const
+const DRIZZLE_GLYPHS = { near: ',', far: "'", big: ',' } as const
+const HEAVY_GLYPHS = { near: '┃', far: '│', big: '┃' } as const
 const SLANT_GLYPHS = { near: '╲', far: '╲', big: '╲' } as const
 const FOG_GLYPHS = { near: '~', far: '-', big: '~' } as const
 
@@ -60,7 +64,16 @@ const DRIFT = [0, 0.15, 0.4, 0.8] as const
 /** Fog drifts a little even on a still day. */
 const FOG_DRIFT = 0.1
 
+// Cells per rain drop, by how hard it's raining.
+const RAIN_SPACING: Record<Amount, number> = { drizzle: 420, light: 300, moderate: 210, heavy: 70 }
+
+/** Splashes land on the bottom row, a `⁔` then a `˙`. */
+const SPLASH_GLYPHS = ['˙', '⁔'] as const
+
 const isFog = (sim: Sim) => sim.props.kind === 'fog'
+/** How hard the rain in this sky falls: a storm always pours; sleet and the rest fall as everyday rain. */
+const rainAmount = (sim: Sim): Amount =>
+  sim.props.kind === 'storm' ? 'heavy' : sim.props.kind === 'rain' ? sim.props.amount : 'moderate'
 const isGust = (sim: Sim) => sim.props.kind === 'gust'
 
 /**
@@ -94,6 +107,12 @@ const driftOf = (sim: Sim, drop: Drop): number => {
   return drop.isSnowy ? wind / 2 : wind
 }
 
+/** Rows a tick: drizzle drifts down, a downpour streams. */
+const rainSpeed = (amount: Amount, isNear: boolean): number =>
+  amount === 'drizzle' ? (isNear ? 0.4 : 0.25) + Math.random() * 0.15
+  : amount === 'heavy' ? (isNear ? 1.4 : 0.9) + Math.random() * 0.5
+  : (isNear ? 0.9 : 0.55) + Math.random() * 0.35
+
 const newDrop = (sim: Sim, isAnywhere: boolean, index: number): Drop => {
   const isNear = Math.random() < 0.35
   const kind = sim.props.kind
@@ -102,7 +121,7 @@ const newDrop = (sim: Sim, isAnywhere: boolean, index: number): Drop => {
     ? 0
     : isSnowy
       ? (isNear ? 0.22 : 0.12) + Math.random() * 0.1
-      : (isNear ? 0.9 : 0.55) + Math.random() * 0.35
+      : rainSpeed(rainAmount(sim), isNear)
 
   return {
     x: Math.random() * sim.columns,
@@ -118,11 +137,12 @@ const newDrop = (sim: Sim, isAnywhere: boolean, index: number): Drop => {
 }
 
 const seed = (sim: Sim) => {
-  // A storm always pours like heavy rain.
-  const isHeavy = sim.props.isHeavy || sim.props.kind === 'storm'
-  const spacing = SPACING[sim.props.kind] / (isHeavy ? 2 : 1)
+  const kind = sim.props.kind
+  const spacing =
+    kind === 'rain' || kind === 'storm' ? RAIN_SPACING[rainAmount(sim)] : SPACING[kind] / (sim.props.isHeavy ? 2 : 1)
   sim.nextFlashTick = sim.tick + ticksToFlash()
   sim.isFlashing = false
+  sim.splashes = []
   if (isGust(sim)) {
     sim.drops = []
     for (let i = 0; i < (sim.props.wind >= 3 ? 4 : 3); i++) {
@@ -145,6 +165,8 @@ const step = (sim: Sim) => {
   if (sim.isFlashing) {
     sim.nextFlashTick = sim.tick + ticksToFlash()
   }
+  sim.splashes = sim.splashes.map(splash => ({ ...splash, ticks: splash.ticks - 1 })).filter(splash => splash.ticks > 0)
+  const isSplashing = rainAmount(sim) === 'heavy'
   for (let i = 0; i < sim.drops.length; i++) {
     const drop = sim.drops[i]
     if (drop === undefined) {
@@ -162,13 +184,22 @@ const step = (sim: Sim) => {
     // The wind carries drops off the right edge and back in on the left.
     drop.x = sim.columns > 0 ? (drop.x + driftOf(sim, drop)) % sim.columns : drop.x
     if (drop.y >= sim.rows) {
+      // Heavy rain lands with a splash, on the bottom row only.
+      if (isSplashing && !drop.isSnowy && sim.columns > 0) {
+        sim.splashes.push({ col: Math.floor(drop.x) % sim.columns, ticks: 2 })
+      }
       sim.drops[i] = newDrop(sim, false, i)
     }
   }
 }
 
 const glyphsOf = (sim: Sim, drop: Drop) =>
-  isFog(sim) ? FOG_GLYPHS : drop.isSnowy ? SNOW_GLYPHS : sim.props.wind >= 2 ? SLANT_GLYPHS : RAIN_GLYPHS
+  isFog(sim) ? FOG_GLYPHS
+  : drop.isSnowy ? SNOW_GLYPHS
+  : rainAmount(sim) === 'drizzle' ? DRIZZLE_GLYPHS
+  : sim.props.wind >= 2 ? SLANT_GLYPHS
+  : rainAmount(sim) === 'heavy' ? HEAVY_GLYPHS
+  : RAIN_GLYPHS
 
 const draw = (sim: Sim): string => {
   const grid: string[][] = []
@@ -200,7 +231,22 @@ const draw = (sim: Sim): string => {
       continue
     }
     const glyphs = glyphsOf(sim, drop)
-    line[col] = isBig ? glyphs.big : drop.isNear ? glyphs.near : glyphs.far
+    const glyph = isBig ? glyphs.big : drop.isNear ? glyphs.near : glyphs.far
+    line[col] = glyph
+    // In a downpour the nearer drops stream two rows long, along the slant when windy.
+    if (rainAmount(sim) === 'heavy' && drop.isNear && !drop.isSnowy && row > 0) {
+      const above = grid[row - 1]
+      const aboveCol = glyphs === SLANT_GLYPHS ? col - 1 : col
+      if (above !== undefined && aboveCol >= 0 && above[aboveCol] === ' ') {
+        above[aboveCol] = glyph
+      }
+    }
+  }
+  const bottom = grid[sim.rows - 1]
+  for (const splash of sim.splashes) {
+    if (bottom !== undefined && splash.col >= 0 && splash.col < sim.columns) {
+      bottom[splash.col] = SPLASH_GLYPHS[splash.ticks - 1] ?? '˙'
+    }
   }
 
   return grid.map(line => line.join('')).join('\n')
@@ -212,7 +258,7 @@ const Fall: ClientModule<FallProps, State> = (props, surface: ClientSurface<Stat
   const rows = surface.rows
 
   if (surface.state === undefined) {
-    const sim: Sim = { props, columns, rows, drops: [], tick: 0, nextFlashTick: 0, isFlashing: false }
+    const sim: Sim = { props, columns, rows, drops: [], tick: 0, nextFlashTick: 0, isFlashing: false, splashes: [] }
     seed(sim)
     surface.every(TICK_MS, () => {
       const current = surface.state
@@ -233,6 +279,7 @@ const Fall: ClientModule<FallProps, State> = (props, surface: ClientSurface<Stat
   const isNewWeather =
     sim.props.kind !== props.kind ||
     sim.props.isHeavy !== props.isHeavy ||
+    sim.props.amount !== props.amount ||
     (props.kind === 'gust' && sim.props.wind !== props.wind)
   const isResized = sim.columns !== columns || sim.rows !== rows
   sim.props = props

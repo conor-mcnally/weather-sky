@@ -71,8 +71,8 @@ test('wind speeds read as levels', () => {
 
 test('weather kept from before wind was read draws calm', () => {
   const old = { kind: 'rain', isHeavy: false, place: 'X', words: 'rain', at: 0 } as const
-  expect(fallOf('auto', old)).toEqual({ kind: 'rain', isHeavy: false, wind: 0 })
-  expect(fallOf('fog', { ...old, wind: 3 })).toEqual({ kind: 'fog', isHeavy: false, wind: 3 })
+  expect(fallOf('auto', old)).toEqual({ kind: 'rain', isHeavy: false, wind: 0, amount: 'moderate' })
+  expect(fallOf('fog', { ...old, wind: 3 })).toEqual({ kind: 'fog', isHeavy: false, wind: 3, amount: 'moderate' })
 })
 
 test('/sky says how windy it is', { options: { location: 'Galway' } }, async ($, on) => {
@@ -91,7 +91,7 @@ test('/sky takes the new words and lists them when it does not know one', { opti
   for (const word of ['sleet', 'fog', 'storm']) {
     expect((await $.command.run({ command: 'sky', args: word })).text).toContain(`Showing ${word}`)
   }
-  expect((await $.command.run({ command: 'sky', args: 'hail' })).text).toMatch(/snow, rain, sleet, fog, storm, windy, gale, off, auto or refresh/)
+  expect((await $.command.run({ command: 'sky', args: 'hail' })).text).toMatch(/snow, drizzle, rain, downpour, sleet, fog, storm, windy, gale, off, auto or refresh/)
 })
 
 test('snow where the person is falls behind the window', { options: { location: 'Galway' } }, async ($, on) => {
@@ -307,9 +307,9 @@ test('a glimmer goes out when the window loses focus mid-flash', { options: { lo
 
 test('a wind word after the effect overrides the real wind', () => {
   const calm = { kind: 'rain', isHeavy: false, place: 'X', words: 'rain', at: 0, wind: 0 } as const
-  expect(fallOf('rain', calm, 2)).toEqual({ kind: 'rain', isHeavy: false, wind: 2 })
-  expect(fallOf('auto', { ...calm, wind: 1 }, null)).toEqual({ kind: 'rain', isHeavy: false, wind: 1 })
-  expect(fallOf('auto', { ...calm, wind: 1 }, 3)).toEqual({ kind: 'rain', isHeavy: false, wind: 3 })
+  expect(fallOf('rain', calm, 2)).toEqual({ kind: 'rain', isHeavy: false, wind: 2, amount: 'moderate' })
+  expect(fallOf('auto', { ...calm, wind: 1 }, null)).toEqual({ kind: 'rain', isHeavy: false, wind: 1, amount: 'moderate' })
+  expect(fallOf('auto', { ...calm, wind: 1 }, 3)).toEqual({ kind: 'rain', isHeavy: false, wind: 3, amount: 'moderate' })
 })
 
 test('/sky rain windy slants the rain on a calm day', { options: { location: 'Galway' } }, async ($, on) => {
@@ -338,10 +338,10 @@ test('/sky names the wind words when it does not know one', { options: { locatio
 
 test('a dry, windy day reads as gusts; a breezy one as nothing', () => {
   const dry = { kind: null, isHeavy: false, place: 'X', words: 'clear sky', at: 0 } as const
-  expect(fallOf('auto', { ...dry, wind: 2 })).toEqual({ kind: 'gust', isHeavy: false, wind: 2 })
+  expect(fallOf('auto', { ...dry, wind: 2 })).toEqual({ kind: 'gust', isHeavy: false, wind: 2, amount: 'moderate' })
   expect(fallOf('auto', { ...dry, wind: 1 })).toBe(null)
-  expect(fallOf('gust', { ...dry, wind: 0 }, 3)).toEqual({ kind: 'gust', isHeavy: false, wind: 3 })
-  expect(fallOf('gust', { ...dry, wind: 0 }, null)).toEqual({ kind: 'gust', isHeavy: false, wind: 2 })
+  expect(fallOf('gust', { ...dry, wind: 0 }, 3)).toEqual({ kind: 'gust', isHeavy: false, wind: 3, amount: 'moderate' })
+  expect(fallOf('gust', { ...dry, wind: 0 }, null)).toEqual({ kind: 'gust', isHeavy: false, wind: 2, amount: 'moderate' })
 })
 
 test('gusts blow across a dry, windy day', { options: { location: 'Galway' } }, async ($, on) => {
@@ -374,8 +374,13 @@ test('a dry, breezy day still draws nothing', { options: { location: 'Galway' } 
 test('/sky windy and /sky gale show gusts on a calm day', { options: { location: 'Galway' } }, async ($, on) => {
   const { ui, key } = await forced($, on, 'windy', 0, 'underlay')
   expect((await $.command.run({ command: 'sky', args: '' })).text).toContain('Showing gusts, windy (')
-  await ui.advance(2000)
-  expect((await ui.find({ type: 'Text', in: key }))?.text ?? '').toMatch(/~+@/)
+  // Look over a few seconds: now and then, for a tick, every gust's head is off screen.
+  let isSeen = false
+  for (let t = 0; t < 3000 && !isSeen; t += 140) {
+    await ui.advance(140)
+    isSeen = /~+@/.test((await ui.find({ type: 'Text', in: key }))?.text ?? '')
+  }
+  expect(isSeen).toBe(true)
   expect((await $.command.run({ command: 'sky', args: 'gale' })).text).toContain('Showing gusts, gale (')
   await ui.unmount()
 })
@@ -396,14 +401,19 @@ const heads = (text: string) => {
 test('gusts blow left to right', { options: { location: 'Galway' } }, async ($, on) => {
   const { ui, key } = await forced($, on, 'windy', 0, 'underlay')
   await ui.advance(1400)
-  const before = heads((await ui.find({ type: 'Text', in: key }))?.text ?? '')
-  await ui.advance(140)
-  const after = heads((await ui.find({ type: 'Text', in: key }))?.text ?? '')
-  const both = [...before.keys()].filter(row => after.has(row))
-  expect(both.length).toBeGreaterThan(0)
-  for (const row of both) {
-    expect(after.get(row) ?? 0).toBeGreaterThan(before.get(row) ?? 0)
+  // Compare tick to tick for a few seconds, on rows that kept one gust head across the tick.
+  let compared = 0
+  let before = heads((await ui.find({ type: 'Text', in: key }))?.text ?? '')
+  for (let t = 0; t < 3000; t += 140) {
+    await ui.advance(140)
+    const after = heads((await ui.find({ type: 'Text', in: key }))?.text ?? '')
+    for (const row of [...before.keys()].filter(row => after.has(row))) {
+      expect(after.get(row) ?? 0).toBeGreaterThan(before.get(row) ?? 0)
+      compared += 1
+    }
+    before = after
   }
+  expect(compared).toBeGreaterThan(0)
   await ui.unmount()
 })
 
@@ -449,3 +459,103 @@ test('a real thunderstorm is called a storm, not a heavy storm', { options: { lo
   expect(text).toContain('Showing storm (')
   expect(text).not.toContain('heavy storm')
 })
+
+test('rain codes read as drizzle, light rain, rain or heavy rain', () => {
+  expect([51, 53, 55].map(code => skyOf(code, 'X', 0).amount)).toEqual(['drizzle', 'drizzle', 'drizzle'])
+  expect([61, 80].map(code => skyOf(code, 'X', 0).amount)).toEqual(['light', 'light'])
+  expect([63, 81].map(code => skyOf(code, 'X', 0).amount)).toEqual(['moderate', 'moderate'])
+  expect([65, 82].map(code => skyOf(code, 'X', 0).amount)).toEqual(['heavy', 'heavy'])
+  expect(skyOf(51, 'X', 0).kind).toBe('rain')
+})
+
+test('drizzle and downpour previews, and rain kept from before amounts', () => {
+  const old = { kind: 'rain', isHeavy: true, place: 'X', words: 'heavy rain', at: 0 } as const
+  expect(fallOf('auto', old)).toEqual({ kind: 'rain', isHeavy: true, wind: 0, amount: 'heavy' })
+  expect(fallOf('drizzle', null)).toEqual({ kind: 'rain', isHeavy: false, wind: 0, amount: 'drizzle' })
+  expect(fallOf('downpour', null)).toEqual({ kind: 'rain', isHeavy: true, wind: 0, amount: 'heavy' })
+  expect(fallOf('storm', null)).toEqual({ kind: 'storm', isHeavy: false, wind: 0, amount: 'heavy' })
+})
+
+test('/sky names the rain it shows', { options: { location: 'Galway' } }, async ($, on) => {
+  on('http.fetch', weatherAt(61) as never)
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect((await $.command.run({ command: 'sky', args: '' })).text).toContain('Showing light rain (')
+  expect((await $.command.run({ command: 'sky', args: 'drizzle' })).text).toContain('Showing drizzle (')
+  expect((await $.command.run({ command: 'sky', args: 'downpour' })).text).toContain('Showing heavy rain (')
+})
+
+/** What the forced sky draws after `ms`. */
+const drawnAfter = async ($: Engine, on: On, word: string, ms = 2000) => {
+  const { ui, key } = await forced($, on, word, 0, 'underlay')
+  await ui.advance(ms)
+  const text = (await ui.find({ type: 'Text', in: key }))?.text ?? ''
+  await ui.unmount()
+
+  return text
+}
+
+/** Visible cells, over a few runs, since drops are random. */
+const meanCells = async ($: Engine, word: string) => {
+  let total = 0
+  for (let i = 0; i < 4; i++) {
+    await $.command.run({ command: 'sky', args: word })
+    const ui = await $.ui.mount(UNDERLAY)
+    await ui.resize({ columns: 120, rows: 40 })
+    await ui.advance(2000)
+    total += cells((await ui.find({ type: 'Text', in: 'sky' }))?.text ?? '')
+    await ui.unmount()
+  }
+
+  return total / 4
+}
+
+test('drizzle is fine, slight and sparse', { options: { location: 'Galway' } }, async ($, on) => {
+  const text = await drawnAfter($, on, 'drizzle')
+  expect(text).toMatch(/[,']/)
+  expect(text).not.toMatch(/[│╵┃╲]/)
+  expect(await meanCells($, 'drizzle')).toBeLessThan((await meanCells($, 'rain')) * 0.75)
+})
+
+test('a downpour streams down in long, dense streaks', { options: { location: 'Galway' } }, async ($, on) => {
+  const text = await drawnAfter($, on, 'downpour')
+  expect(text).toMatch(/┃/)
+  expect(await meanCells($, 'downpour')).toBeGreaterThan((await meanCells($, 'rain')) * 2)
+})
+
+test('everyday rain has no heavy streaks', { options: { location: 'Galway' } }, async ($, on) => {
+  expect(await drawnAfter($, on, 'rain')).not.toMatch(/┃/)
+})
+
+test('a downpour splashes on the bottom row, and only there', { options: { location: 'Galway' }, timeoutMs: 20000 }, async ($, on) => {
+  const { ui, key } = await forced($, on, 'downpour', 0, 'underlay')
+  let splashes = 0
+  for (let t = 0; t < 3000; t += 140) {
+    await ui.advance(140)
+    const lines = ((await ui.find({ type: 'Text', in: key }))?.text ?? '').split('\n')
+    splashes += [...(lines[39] ?? '')].filter(c => c === '⁔' || c === '˙').length
+    for (const line of lines.slice(0, 39)) {
+      expect(line).not.toMatch(/[⁔˙]/)
+    }
+  }
+  expect(splashes).toBeGreaterThan(0)
+  await ui.unmount()
+})
+
+test('everyday rain never splashes', { options: { location: 'Galway' } }, async ($, on) => {
+  expect(await drawnAfter($, on, 'rain', 3000)).not.toMatch(/[⁔˙]/)
+})
+
+for (const word of ['drizzle', 'downpour']) {
+  test(`${word} stays in the two-row strip`, { options: { location: 'Galway' } }, async ($, on) => {
+    const { ui, key } = await forced($, on, word, 0, 'strip')
+    await ui.advance(2000)
+    const lines = ((await ui.find({ type: 'Text', in: key }))?.text ?? '').split('\n')
+    expect(lines).toHaveLength(2)
+    for (const line of lines) {
+      expect([...line].length).toBeLessThanOrEqual(60)
+    }
+    await ui.unmount()
+  })
+}
