@@ -46,3 +46,7 @@ Either way, the place is sent to [Open-Meteo](https://open-meteo.com), a free we
 ## How it works
 
 `hooks/register.tsx` looks up the weather and decides what falls. `hooks/sky.tsx` draws it: it runs in the terminal's own drawing thread, on the terminal's frame clock, so the animation costs nothing between frames.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

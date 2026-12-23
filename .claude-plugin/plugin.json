@@ -2,6 +2,7 @@
   "name": "weather-sky",
   "version": "0.1.0",
   "description": "Faint snow or rain drifting behind the terminal when it's snowing or raining where you are",
+  "license": "MIT",
   "types": "./types/index.d.ts",
   "userConfig": {
     "location": {
