@@ -33,22 +33,23 @@ claude plugin install weather-sky --marketplace conor-mcnally/weather-sky
 | `/sky rain windy` | Adds a wind to any effect: `calm`, `breezy`, `windy` or `gale`. Leave it off to follow the real wind |
 | `/sky off` | Turns it off |
 | `/sky auto` | Follows the weather again (the default) |
-| `/sky refresh` | Checks the weather now |
+| `/sky refresh` | Finds where you are and checks the weather now |
 
-Your choice is remembered across sessions. The weather is checked when a session starts and every 10 minutes after that, so when the rain stops the sky clears within a quarter of an hour or so (Open-Meteo itself updates every 15 minutes). Where you are is looked up again once an hour.
+A pick lasts for the session: every new session starts on `auto`, following the weather. The weather is checked when a session starts and every 10 minutes after that, so when the rain stops the sky clears within a quarter of an hour or so (Open-Meteo itself updates every 15 minutes). Where you are is looked up when a session starts and again once an hour, so a session started somewhere new follows you there.
 
 ## Location
 
 The **Location** setting (under weather-sky in `/config`) is `auto` by default:
 
-- **auto** finds you from your internet connection: your IP address is sent to [ipinfo.io](https://ipinfo.io). It's usually right to the town or city, but it can be well off on a VPN or a mobile hotspot.
+- **auto** asks your Mac first, through Location Services. The first time, the mod builds a tiny helper app, **Weather Sky**, into its data folder (this needs the Xcode command line tools, and takes about half a minute), and macOS asks once whether it may use your location. Only coordinates rounded to about a kilometre leave the helper; macOS names the town for them.
+- If the Mac can't say (permission refused, no Xcode tools, or not a Mac), **auto** finds you from your internet connection instead: your IP address is sent to [ipinfo.io](https://ipinfo.io). That's usually right to the town or city, but it can be well off on a VPN or a mobile hotspot, and some providers place every line at one city. `/sky` says which way you were found.
 - **A town or city** (such as `Galway`) or **coordinates** (`53.27,-9.05`) set the place yourself, and nothing goes to ipinfo.io.
 
 Either way, the place is sent to [Open-Meteo](https://open-meteo.com), a free weather service with no account or key, to look up the current weather and wind.
 
 ## How it works
 
-`hooks/register.tsx` looks up the weather and decides what falls. `hooks/sky.tsx` draws it: it runs in the terminal's own drawing thread, on the terminal's frame clock, so the animation costs nothing between frames.
+`hooks/register.tsx` looks up the weather and decides what falls. `helper/locate.sh` builds and runs the location helper (`helper/where.swift`), which prints where the Mac is as one line of JSON. `hooks/sky.tsx` draws it: it runs in the terminal's own drawing thread, on the terminal's frame clock, so the animation costs nothing between frames.
 
 ## License
 

@@ -7,6 +7,9 @@ export type Amount = 'drizzle' | 'light' | 'moderate' | 'heavy'
 /** How hard the wind blows: calm, breezy, windy or very windy. */
 export type WindLevel = 0 | 1 | 2 | 3
 
+/** How the Location setting's auto found where the person is. */
+export type FoundBy = 'mac' | 'connection'
+
 /** The weather as last looked up. */
 export type Sky = {
   /** What falls now, or null when it's dry. */
@@ -15,8 +18,8 @@ export type Sky = {
   isHeavy: boolean
   /** The place as the weather service named it. */
   place: string
-  /** Found from the internet connection rather than a town the person set. */
-  isFromConnection?: boolean
+  /** How auto found the place: the Mac's own location, or the internet connection; absent for a place the person set. */
+  foundBy?: FoundBy
   /** How windy it is; absent on weather kept from before wind was read, which reads as calm. */
   wind?: WindLevel
   /** How hard it's raining; absent on weather kept from before amounts were read, which goes by isHeavy. */

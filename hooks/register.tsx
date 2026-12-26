@@ -1,13 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Amount, FallProps, Sky, SkyChoice, SkyKind, WindLevel } from '../types'
+import type { Amount, FallProps, FoundBy, Sky, SkyChoice, SkyKind, WindLevel } from '../types'
 
 // Looks up the weather where the person is, every 10 minutes, and draws faint
 // snow, rain, sleet, fog or a storm behind the terminal while it's out there,
 // leaning with the wind.
 // Weather by Open-Meteo (open-meteo.com): free, no account or key. With no town
-// set, where the person is comes from their internet connection, by ipinfo.io.
+// set, where the person is comes from the Mac's own Location Services (by
+// helper/locate.sh), or failing that from their internet connection, by ipinfo.io.
 
 /** True where the Location setting asks the mod to find the person. */
 const isAuto = (location: string) => ['', 'auto'].includes(location.trim().toLowerCase())
@@ -22,8 +23,8 @@ const problem = atom({ plugin: 'weather-sky', key: 'problem' } as const, null)
 // Open-Meteo refreshes current weather every 15 minutes: checking every 10 keeps
 // the sky within a quarter hour or so of the window, rain stopping included.
 const REFRESH_MS = 10 * 60 * 1000
-// Where the person is changes rarely: found again hourly, which keeps ipinfo.io
-// well inside its free allowance.
+// Where the person is changes rarely: found again hourly (and at each session's
+// start), which keeps ipinfo.io well inside its free allowance.
 const PLACE_MS = 60 * 60 * 1000
 const CHOICES: readonly SkyChoice[] = ['auto', 'snow', 'drizzle', 'rain', 'downpour', 'sleet', 'fog', 'storm', 'gust', 'off']
 const WORD_LIST = 'snow, drizzle, rain, downpour, sleet, fog, storm, windy, gale, off, auto or refresh'
@@ -57,6 +58,12 @@ const WORDS: Record<number, string> = {
 export const windLevelOf = (kmh: number): WindLevel => (kmh >= 50 ? 3 : kmh >= 30 ? 2 : kmh >= 12 ? 1 : 0)
 
 const WIND_WORDS = ['', 'breezy', 'windy', 'very windy'] as const
+/** What /sky says after the place, by how it was found. */
+const FOUND_BY_WORDS: Record<FoundBy | 'setting', string> = {
+  mac: " (from your Mac's location)",
+  connection: ' (found from your internet connection)',
+  setting: '',
+}
 /** The words /sky takes after an effect, by wind level. */
 const WIND_PICKS = ['calm', 'breezy', 'windy', 'gale'] as const
 const isWindLevel = (n: unknown): n is WindLevel => n === 0 || n === 1 || n === 2 || n === 3
@@ -77,7 +84,6 @@ const amountOf = (code: number): Amount =>
 
 /** Reads a weather code, and the wind when known, as what the sky draws. */
 export const skyOf = (code: number, place: string, at: number, windKmh?: number): Sky => ({
-  isFromConnection: false,
   kind: kindOf(code),
   isHeavy: HEAVY_CODES.includes(code),
   amount: amountOf(code),
@@ -87,7 +93,36 @@ export const skyOf = (code: number, place: string, at: number, windKmh?: number)
   at,
 })
 
-type Place = { latitude: number; longitude: number; name: string; isFromConnection: boolean }
+type Place = { latitude: number; longitude: number; name: string; foundBy?: FoundBy }
+
+// The first run builds the helper app (about half a minute), and the person may
+// take a while over the permission prompt; the helper itself gives up at a minute.
+const MAC_TIMEOUT_MS = 150 * 1000
+
+/** Where the Mac is, from Location Services; null off a Mac, without permission, or with no fix. */
+const placeFromMac = async ($: EngineInterface): Promise<Place | null> => {
+  try {
+    const { platform } = await $.session.info()
+    if (platform !== 'macos') {
+      return null
+    }
+    const data = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
+    const argv = ['/bin/sh', `${$.plugin.root}/helper/locate.sh`, ...(data ? [data] : [])]
+    const { exitCode, stdout } = await $.process.run(argv, { timeoutMs: MAC_TIMEOUT_MS })
+    if (exitCode !== 0) {
+      return null
+    }
+    const found = JSON.parse(stdout)
+    if (![found?.latitude, found?.longitude].every(n => typeof n === 'number' && Number.isFinite(n))) {
+      return null
+    }
+    const name = typeof found.name === 'string' && found.name !== '' ? found.name : 'your Mac'
+
+    return { latitude: found.latitude, longitude: found.longitude, name, foundBy: 'mac' }
+  } catch {
+    return null
+  }
+}
 
 /** Where the internet connection is: usually the right town, off on a VPN. */
 const placeFromConnection = async ($: EngineInterface): Promise<Place | null> => {
@@ -102,16 +137,16 @@ const placeFromConnection = async ($: EngineInterface): Promise<Place | null> =>
   }
   const name = [found.city, found.country].filter(part => typeof part === 'string' && part !== '').join(', ')
 
-  return { latitude: coords[0], longitude: coords[1], name: name || 'your connection', isFromConnection: true }
+  return { latitude: coords[0], longitude: coords[1], name: name || 'your connection', foundBy: 'connection' }
 }
 
 const findPlace = async ($: EngineInterface, location: string): Promise<Place | null> => {
   if (isAuto(location)) {
-    return placeFromConnection($)
+    return (await placeFromMac($)) ?? placeFromConnection($)
   }
   const coords = location.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/)
   if (coords) {
-    return { latitude: Number(coords[1]), longitude: Number(coords[2]), name: location.trim(), isFromConnection: false }
+    return { latitude: Number(coords[1]), longitude: Number(coords[2]), name: location.trim() }
   }
 
   const url = `https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=${encodeURIComponent(location.trim())}`
@@ -124,7 +159,7 @@ const findPlace = async ($: EngineInterface, location: string): Promise<Place | 
     return null
   }
 
-  return { latitude: found.latitude, longitude: found.longitude, name: String(found.name ?? location), isFromConnection: false }
+  return { latitude: found.latitude, longitude: found.longitude, name: String(found.name ?? location) }
 }
 
 /** The place last found, for the Location setting it was found for, and when. */
@@ -155,7 +190,7 @@ const tryLookUp = async ($: EngineInterface, location: string, kept: KeptPlace):
   try {
     const place = await placeFor($, location, kept)
     if (place === null) {
-      return isAuto(location) ? "couldn't work out where you are from your connection" : `couldn't find "${location}"`
+      return isAuto(location) ? "couldn't work out where you are, from your Mac or your connection" : `couldn't find "${location}"`
     }
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=weather_code,wind_speed_10m`
     const { ok, status, text } = await $.http.fetch(url, { timeoutMs: 15000 })
@@ -168,7 +203,7 @@ const tryLookUp = async ($: EngineInterface, location: string, kept: KeptPlace):
       return 'the weather service sent no weather code'
     }
     const windKmh = typeof current?.wind_speed_10m === 'number' ? current.wind_speed_10m : undefined
-    const next = { ...skyOf(code, place.name, await $.clock.now(), windKmh), isFromConnection: place.isFromConnection }
+    const next = { ...skyOf(code, place.name, await $.clock.now(), windKmh), foundBy: place.foundBy }
     await update($, sky, () => next)
     await $.store.set('last', { location, sky: next })
 
@@ -226,7 +261,7 @@ const describe = (picked: SkyChoice, weather: Sky | null, now: number, failed: s
   const weatherLine =
     weather === null
       ? 'No weather looked up yet.'
-      : `${weather.place}${weather.isFromConnection ? ' (found from your internet connection)' : ''}: ${weather.words}${weather.wind ? `, ${WIND_WORDS[weather.wind]}` : ''}, checked ${Math.max(0, Math.round((now - weather.at) / 60000))} min ago.`
+      : `${weather.place}${FOUND_BY_WORDS[weather.foundBy ?? 'setting']}: ${weather.words}${weather.wind ? `, ${WIND_WORDS[weather.wind]}` : ''}, checked ${Math.max(0, Math.round((now - weather.at) / 60000))} min ago.`
   const showing =
     shown === null ? 'nothing' : `${nameOf(shown)}${pickedWind === null ? '' : `, ${WIND_PICKS[pickedWind]}`}`
   const pick = picked === 'auto' ? 'following the weather' : `set to ${picked} with /sky`
@@ -247,14 +282,10 @@ export const register: Register = (on, options) => {
       argumentHint: '[snow|drizzle|rain|downpour|sleet|fog|storm|windy|gale|off|auto|refresh] [calm|breezy|windy|gale]',
     })
 
-    const stored = await $.store.get('choice')
-    if (typeof stored === 'string' && (CHOICES as readonly string[]).includes(stored)) {
-      await update($, choice, () => stored as SkyChoice)
-    }
-    const storedWind = await $.store.get('wind')
-    if (isWindLevel(storedWind)) {
-      await update($, windPick, () => storedWind)
-    }
+    // Every session starts following the weather: a /sky pick lasts the session.
+    // Picks were once kept across sessions; clear any left from then.
+    await $.store.delete('choice')
+    await $.store.delete('wind')
 
     // Show the last weather at once, while a fresh look-up runs.
     const last = (await $.store.get('last')) as { location?: string; sky?: Sky } | undefined
@@ -280,6 +311,8 @@ export const register: Register = (on, options) => {
     const windWord = gustWind === undefined ? typedWind : typed
 
     if (word === 'refresh') {
+      // Someone refreshing may well have moved: find where they are afresh too.
+      kept.value = null
       const failed = await lookUp($, location, kept)
       const now = await $.clock.now()
       const head = failed ? `Couldn't refresh: ${failed}.\n` : ''
@@ -299,8 +332,6 @@ export const register: Register = (on, options) => {
       const pickedWind = isWindLevel(wind) ? wind : null
       await update($, choice, () => picked)
       await update($, windPick, () => pickedWind)
-      await $.store.set('choice', picked)
-      await $.store.set('wind', pickedWind)
     }
 
     // No weather yet: look it up now, so the answer says what went wrong.

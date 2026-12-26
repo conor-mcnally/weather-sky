@@ -8,7 +8,7 @@
     "location": {
       "type": "string",
       "title": "Location",
-      "description": "auto finds you from your internet connection (your IP address goes to ipinfo.io; it can be off on a VPN). Or a town or city, such as Galway, or coordinates as lat,lon. The place goes to Open-Meteo, a free weather service, to look up the weather.",
+      "description": "auto asks your Mac's Location Services (it asks your permission once), or failing that finds you from your internet connection (your IP address goes to ipinfo.io; it can be off on a VPN). Or a town or city, such as Galway, or coordinates as lat,lon. The place goes to Open-Meteo, a free weather service, to look up the weather.",
       "default": "auto"
     }
   }

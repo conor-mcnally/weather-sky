@@ -38,12 +38,34 @@ const weatherAt = (code: number, wind?: number) => (_: unknown, e: { url: string
   },
 })
 
-/** Stands in for the engine beneath the mod: store, clock, commands, start. */
-const world = (on: On) => {
-  mock.store(on)
+type World = {
+  /** What the store holds at the start. */
+  store?: Readonly<Record<string, unknown>>
+  /** Where the Mac says it is, as the helper prints it; left out, it can't say. */
+  mac?: { latitude: number; longitude: number; name: string }
+  /** Counts each run of the helper. */
+  asked?: { mac: number }
+}
+
+/** Stands in for the engine beneath the mod: store, clock, commands, start, and a Mac that can't say where it is unless told. */
+const world = (on: On, { store, mac, asked }: World = {}) => {
+  mock.store(on, store)
   const clock = mock.clock(on)
   on('command.register', () => ({ value: { command: 'sky' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.info', () => ({ value: { platform: 'macos' } }) as never)
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: '/data' } }))
+  on('process.run', ((_: unknown, e: { argv: readonly string[] }) => {
+    if (e.argv.some(part => part.endsWith('locate.sh')) && asked) {
+      asked.mac += 1
+    }
+
+    return {
+      value: mac === undefined
+        ? { exitCode: 1, stdout: '', stderr: 'denied\n' }
+        : { exitCode: 0, stdout: `${JSON.stringify(mac)}\n`, stderr: '' },
+    }
+  }) as never)
 
   return clock
 }
@@ -636,4 +658,73 @@ test('the weather is checked every 10 minutes, where you are only hourly', async
   // At the start and every 10 minutes for two hours: 13 checks; where you are at the start and each hour.
   expect(asked.weather).toBe(13)
   expect(asked.ipinfo).toBe(3)
+})
+
+test("with no town set, the Mac's own location comes first", async ($, on) => {
+  const asked = { ipinfo: 0, at: '' }
+  on('http.fetch', ((_: unknown, e: { url: string }) => {
+    if (e.url.includes('ipinfo')) {
+      asked.ipinfo += 1
+    } else {
+      asked.at = e.url
+    }
+
+    return { value: { ok: true, status: 200, headers: {}, text: JSON.stringify({ current: { weather_code: 53 } }) } }
+  }) as never)
+  const clock = world(on, { mac: { latitude: 54.79, longitude: -7.49, name: 'Strabane, GB' } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect(asked.ipinfo).toBe(0)
+  expect(asked.at).toContain('latitude=54.79&longitude=-7.49')
+  expect((await $.command.run({ command: 'sky', args: '' })).text).toContain("Strabane, GB (from your Mac's location): drizzle")
+})
+
+test("when the Mac can't say where it is, the connection does", async ($, on) => {
+  on('http.fetch', ((_: unknown, e: { url: string }) => ({
+    value: {
+      ok: true,
+      status: 200,
+      headers: {},
+      text: e.url.includes('ipinfo')
+        ? JSON.stringify({ city: 'Belfast', country: 'GB', loc: '54.60,-5.93' })
+        : JSON.stringify({ current: { weather_code: 53 } }),
+    },
+  })) as never)
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect((await $.command.run({ command: 'sky', args: '' })).text).toContain('Belfast, GB (found from your internet connection): drizzle')
+})
+
+test('a town in the setting never asks the Mac', { options: { location: 'Galway' } }, async ($, on) => {
+  const asked = { mac: 0 }
+  on('http.fetch', weatherAt(53) as never)
+  const clock = world(on, { mac: { latitude: 54.79, longitude: -7.49, name: 'Strabane, GB' }, asked })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect(asked.mac).toBe(0)
+  expect((await $.command.run({ command: 'sky', args: '' })).text).toContain('Galway: drizzle')
+})
+
+test('every session starts following the weather, whatever was picked last time', { options: { location: 'Galway' } }, async ($, on) => {
+  on('http.fetch', weatherAt(1, 5) as never)
+  const clock = world(on, { store: { choice: 'gust', wind: 2 } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const text = (await $.command.run({ command: 'sky', args: '' })).text
+  expect(text).toContain('following the weather')
+  const ui = await $.ui.mount(UNDERLAY)
+  expect(await ui.find({ key: 'sky' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('/sky refresh finds where you are again, not just the weather', async ($, on) => {
+  const asked = { mac: 0 }
+  on('http.fetch', weatherAt(53) as never)
+  const clock = world(on, { mac: { latitude: 54.79, longitude: -7.49, name: 'Strabane, GB' }, asked })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect(asked.mac).toBe(1)
+  await $.command.run({ command: 'sky', args: 'refresh' })
+  expect(asked.mac).toBe(2)
 })
